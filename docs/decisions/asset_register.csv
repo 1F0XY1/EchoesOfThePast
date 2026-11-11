@@ -1,0 +1,9 @@
+ID,Name,Type,Seller / source,Link,Licence,Price_USD,Status,Date_acquired,Used_for,Used_in_build (Y/N),Redistributable (Y/N),Notes
+A01,Game Animation Sample (GASP),Free - Epic,Epic Games,,,0,Free - to verify,,Player and NPC locomotion (T62/T63),,,Check which Epic licence applies
+A02,MetaHuman (player and commander base),Free - Epic,Epic Games,,,0,Free - to verify,,Characters (T68),,,Check MetaHuman licence terms
+A03,UE5 mannequin and template content,Free - Epic,Epic Games,,,0,Free - to verify,,Placeholder characters,,,
+R01,Horse riding system (Hivemind),Paid - Fab,Hivemind via Fab,,,119.99,Requested - awaiting approval,,Riding stretch only (S00-S06),,,Do not buy until T75 go/no-go and S00 check
+R02,Melee combat animation bundle,Paid - Fab,Fab (seller to confirm),,,89.99,Requested - awaiting approval,,Player and NPC combat (T22/T60),,,Weapon types depend on Q4/Q15
+R03,MetaHuman-compatible clothing pack,Paid - Fab,Fab (seller to confirm),,,249.99,Requested - awaiting approval,,Outfits (T68/T69),,,Needs Q4/Q8 approval from Dr. Lashkariev
+R04,Wooden fortification pack,Paid - Fab,Fab (seller to confirm),,,54.99,Requested - awaiting approval,,Walls/gate/towers (T70),,,Needs Q5 approval
+R05,Claude Pro subscription (Oct 2026 - May 2027),Paid - service,Anthropic,,,160.00,Requested - awaiting approval,,AI assistance (declare in T100),,N/A,8 months x USD 20
