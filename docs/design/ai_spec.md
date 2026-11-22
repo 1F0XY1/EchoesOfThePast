@@ -1,0 +1,105 @@
+# AI specification
+
+**Version:** v1 (from the signed proposal)
+**Source:** *FYP_Proposal_Rashidbekov_Signed_Final*, Proposed Methodology, "NPC decision architecture" (p. 16). The two tables and the rules below are copied from that section. The parameter and event-type lists come from issue T05.
+**Decision framework:** Behavior Tree (decision 001, `docs/decisions/001_decision_framework_final.docx`, T08).
+
+Change log (newest first; one dated line per change):
+
+- 2026-11-22: v1 created from the signed proposal.
+
+---
+
+## 1. NPC states and transition conditions
+
+Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in pilot runs and frozen before testing.
+
+| State | Entered when | Left when (next state) |
+|---|---|---|
+| Patrol / hold post | Default; search timed out; objective reached | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
+| Investigate | Hearing stimulus and no enemy in sight | Enemy seen (Chase); alarm (Alert); nothing found within `T_investigate` (Patrol) |
+| Alert | Alarm event or ally death within `R_alarm` | Enemy seen (Chase); assigned position reached (Hold post) |
+| Chase | Valid enemy perceived by sight | Within engage radius: token held (Attack) or not (Wait/circle); sight lost longer than `T_lose` (Search) |
+| Wait / circle | Within engage radius without a token | Token granted (Attack); target leaves radius (Chase); outnumbered (Fall back) |
+| Attack | Attack token granted | Attack finished or interrupted; token released (Wait/circle) |
+| Search | Sight lost longer than `T_lose` | Enemy re-sighted (Chase); `T_search` expires (Patrol) |
+| Fall back | Local enemy-to-ally ratio above `K`, or health below `H_low` | No longer outnumbered (Chase); fall-back point reached (Hold post) |
+| Follow objective (allies) | Objective set by game flow (gate opens, squad split) | Enemy seen (Chase); objective reached (Regroup, then Hold post) |
+| Dead | Health reaches zero | Final; token and reservations released |
+
+## 2. Event priorities and arbitration rules
+
+| Priority | Event class | Arbitration rule |
+|---|---|---|
+| 1 (highest) | Death, stagger or hit reaction | Always pre-empts; the current action is aborted through the recovery protocol |
+| 2 | Direct threat (attacked, enemy within melee range) | Pre-empts levels 3–6 unless the NPC is inside a commitment window |
+| 3 | Enemy sighted; current target invalid (dead, replaced, unreachable) | Re-target or re-evaluate; an invalid target ends the current action at the end of its commitment window |
+| 4 | Group and objective events (alarm, ally death, gate opened, squad order) | Update shared knowledge; change state only if the NPC is not engaged with a valid target |
+| 5 | Noise heard | Acted on only if no event of priority 1–4 is active |
+| 6 (lowest) | Routine (patrol timer, periodic re-evaluation) | Runs only when nothing else is active |
+
+## 3. Rules
+
+- **Commitment windows:** an attack swing or parry can be interrupted only by priority 1; other events are queued and evaluated when the window ends.
+- **Hysteresis:** a state is held for at least a minimum dwell time (`T_dwell`) before switching to an event of equal or lower priority.
+- **Ties and staleness:** equal priorities are resolved by the most recent, then the nearest, source; queued events older than a staleness limit (`T_stale`) are discarded.
+- **Recovery protocol for interrupted actions:**
+  1. Cancel the move request.
+  2. Blend out the montage.
+  3. Release the attack token and reservations.
+  4. Clear action-specific Blackboard data.
+  5. Log the interruption.
+  6. Re-evaluate from the top.
+- **Watchdogs:**
+  - No progress towards the destination for `T_stuck` triggers repath, then an alternative destination, then fall back.
+  - Attack-token leases expire after `T_lease` or on the holder's death.
+  - Target validity is checked on every re-evaluation.
+- **Replanning triggers:** a higher-priority event, an invalid target, a navigation failure, an objective change from game flow, a token being granted or revoked, and a low-frequency periodic re-evaluation.
+
+## 4. Parameters
+
+No values are set here. Start values are set in T17 and tuned in pilot runs (T42); frozen values are set in T76.
+
+| Parameter | Meaning | Start value | Frozen value |
+|---|---|---|---|
+| `T_investigate` | Time to investigate a noise before returning to Patrol | to be set in T17 | set in T76 |
+| `R_alarm` | Radius within which an alarm or ally death triggers Alert | to be set in T17 | set in T76 |
+| `T_lose` | Time without sight before Chase becomes Search | to be set in T17 | set in T76 |
+| `T_search` | Time spent searching before returning to Patrol | to be set in T17 | set in T76 |
+| `K` | Local enemy-to-ally ratio above which the NPC falls back | to be set in T17 | set in T76 |
+| `H_low` | Health fraction below which the NPC falls back | to be set in T17 | set in T76 |
+| `T_dwell` | Minimum time in a state (hysteresis) | to be set in T17 | set in T76 |
+| `T_stale` | Age after which a queued event is discarded | to be set in T17 | set in T76 |
+| `T_stuck` | Time without navigation progress before the stuck watchdog fires | to be set in T17 | set in T76 |
+| `T_lease` | Attack-token lease length | to be set in T17 | set in T76 |
+| Engage radius | Distance at which Chase becomes Attack or Wait/circle | to be set in T17 | set in T76 |
+| Attack range | Distance at which an attack can be made | to be set in T17 | set in T76 |
+| Reaction limit | Maximum time from first sight to Chase (scenario 1) | to be set in T17 | set in T76 |
+| Fairness limit | Maximum time a waiting NPC waits for a token (scenario 5) | to be set in T17 | set in T76 |
+| Max simultaneous attackers | Number of attack tokens per target | to be set in T17 | set in T76 |
+
+## 5. Event types
+
+Priority follows the event classes in section 2.
+
+| Event type | Priority |
+|---|---|
+| `DIED` | 1 |
+| `STAGGERED` | 1 |
+| `HIT` | 1 |
+| `ATTACKED` | 2 |
+| `ENEMY_IN_MELEE` | 2 |
+| `ENEMY_SEEN` | 3 |
+| `TARGET_INVALID` | 3 |
+| `ALARM` | 4 |
+| `ALLY_DIED` | 4 |
+| `GATE_OPENED` | 4 |
+| `SQUAD_ORDER` | 4 |
+| `NOISE` | 5 |
+| `PATROL_TIMER` | 6 |
+| `PERIODIC` | 6 |
+
+## 6. Open points (for Bekhan to decide)
+
+- **State list:** T15 plans `E_AIState` with HoldPost and Regroup as separate states, while the proposal table combines "Patrol / hold post" and mentions Regroup only inside Follow objective. Decide whether HoldPost and Regroup get their own rows here.
+- **Parameter names:** T17 names the ratio `K_outnumber` and adds `TokenRetry`; this file follows T05 (`K`, no `TokenRetry`). Pick one set so `DT_AIParams` matches this file.
