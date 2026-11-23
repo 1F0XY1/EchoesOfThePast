@@ -6,6 +6,8 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-11-23: start values and data tables (T17).
+- 2026-11-22: Split "Patrol / hold post" into Patrol and Hold post, and gave Regroup its own row (decision by Bekhan, T15). This differs from the proposal table, which combines them.
 - 2026-11-22: v1 created from the signed proposal.
 
 ---
@@ -16,7 +18,8 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 
 | State | Entered when | Left when (next state) |
 |---|---|---|
-| Patrol / hold post | Default; search timed out; objective reached | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
+| Patrol | Default for NPCs with a patrol route; search timed out | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
+| Hold post | Default for NPCs with an assigned post; assigned position reached (from Alert); fall-back point reached; regroup finished | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
 | Investigate | Hearing stimulus and no enemy in sight | Enemy seen (Chase); alarm (Alert); nothing found within `T_investigate` (Patrol) |
 | Alert | Alarm event or ally death within `R_alarm` | Enemy seen (Chase); assigned position reached (Hold post) |
 | Chase | Valid enemy perceived by sight | Within engage radius: token held (Attack) or not (Wait/circle); sight lost longer than `T_lose` (Search) |
@@ -24,7 +27,8 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 | Attack | Attack token granted | Attack finished or interrupted; token released (Wait/circle) |
 | Search | Sight lost longer than `T_lose` | Enemy re-sighted (Chase); `T_search` expires (Patrol) |
 | Fall back | Local enemy-to-ally ratio above `K`, or health below `H_low` | No longer outnumbered (Chase); fall-back point reached (Hold post) |
-| Follow objective (allies) | Objective set by game flow (gate opens, squad split) | Enemy seen (Chase); objective reached (Regroup, then Hold post) |
+| Follow objective (allies) | Objective set by game flow (gate opens, squad split) | Enemy seen (Chase); objective reached (Regroup) |
+| Regroup (allies) | Objective reached | Enemy seen (Chase); squad gathered at the regroup point (Hold post). "Gathered" is defined in T49 |
 | Dead | Health reaches zero | Final; token and reservations released |
 
 ## 2. Event priorities and arbitration rules
@@ -58,29 +62,44 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 
 ## 4. Parameters
 
-No values are set here. Start values are set in T17 and tuned in pilot runs (T42); frozen values are set in T76.
+Start values from issue #99, not results; tuned in T42, frozen in T76. They are copied from the Defender row of `docs/design/Tables/DT_AIParams.csv` (Ally and Commander are copies of Defender for now). The CSV is the source of truth: if the two disagree, the CSV wins.
 
 | Parameter | Meaning | Start value | Frozen value |
 |---|---|---|---|
-| `T_investigate` | Time to investigate a noise before returning to Patrol | to be set in T17 | set in T76 |
-| `R_alarm` | Radius within which an alarm or ally death triggers Alert | to be set in T17 | set in T76 |
-| `T_lose` | Time without sight before Chase becomes Search | to be set in T17 | set in T76 |
-| `T_search` | Time spent searching before returning to Patrol | to be set in T17 | set in T76 |
-| `K` | Local enemy-to-ally ratio above which the NPC falls back | to be set in T17 | set in T76 |
-| `H_low` | Health fraction below which the NPC falls back | to be set in T17 | set in T76 |
-| `T_dwell` | Minimum time in a state (hysteresis) | to be set in T17 | set in T76 |
-| `T_stale` | Age after which a queued event is discarded | to be set in T17 | set in T76 |
-| `T_stuck` | Time without navigation progress before the stuck watchdog fires | to be set in T17 | set in T76 |
-| `T_lease` | Attack-token lease length | to be set in T17 | set in T76 |
-| Engage radius | Distance at which Chase becomes Attack or Wait/circle | to be set in T17 | set in T76 |
-| Attack range | Distance at which an attack can be made | to be set in T17 | set in T76 |
-| Reaction limit | Maximum time from first sight to Chase (scenario 1) | to be set in T17 | set in T76 |
-| Fairness limit | Maximum time a waiting NPC waits for a token (scenario 5) | to be set in T17 | set in T76 |
-| Max simultaneous attackers | Number of attack tokens per target | to be set in T17 | set in T76 |
+| `T_investigate` | Time to investigate a noise before returning to Patrol | 6.0 s | set in T76 |
+| `R_alarm` | Radius within which an alarm or ally death triggers Alert | 3000.0 cm | set in T76 |
+| `T_lose` | Time without sight before Chase becomes Search | 3.0 s | set in T76 |
+| `T_search` | Time spent searching before returning to Patrol | 8.0 s | set in T76 |
+| `K` | Local enemy-to-ally ratio above which the NPC falls back | 2.0 | set in T76 |
+| `H_low` | Health fraction below which the NPC falls back | 0.25 | set in T76 |
+| `T_dwell` | Minimum time in a state (hysteresis) | 0.5 s | set in T76 |
+| `T_stale` | Age after which a queued event is discarded | 2.0 s | set in T76 |
+| `T_stuck` | Time without navigation progress before the stuck watchdog fires | 3.0 s | set in T76 |
+| `T_lease` | Attack-token lease length | 4.0 s | set in T76 |
+| Engage radius (`EngageRadius`) | Distance at which Chase becomes Attack or Wait/circle | 500.0 cm | set in T76 |
+| Attack range (`AttackRange`) | Distance at which an attack can be made | 180.0 cm | set in T76 |
+| Reaction limit (`ReactionLimit`) | Maximum time from first sight to Chase (scenario 1) | set in T40 | set in T76 |
+| Fairness limit (`FairnessLimit`) | Maximum time a waiting NPC waits for a token (scenario 5) | set in T40 | set in T76 |
+| Max simultaneous attackers (`MaxAttackers`) | Number of attack tokens per target | 2 | set in T76 |
+
+### Perception values
+
+Set on the AIPerception component of `BP_AIC_Base`; recorded here, not in `DT_AIParams`. Blueprints in UE 5.8 offer only Get nodes for these sense-config values (no Set node), so the table cannot drive them at runtime (T17 step 1, outcome A, checked 23 Nov 2026). Values copied from the component on 23 Nov 2026.
+
+| Setting | Value |
+|---|---|
+| Sight Radius | 2500 cm |
+| Lose Sight Radius | 3000 cm |
+| Peripheral Vision Half Angle Degrees | 60 |
+| Sight Max Age | 5 s |
+| Hearing Range | 1500 cm |
+| Hearing Max Age | 5 s |
 
 ## 5. Event types
 
 Priority follows the event classes in section 2.
+
+Row names in DT_EventPriority equal the E_AIEvent display names; E_AIEvent starts with None, which has no row.
 
 | Event type | Priority |
 |---|---|
@@ -101,5 +120,5 @@ Priority follows the event classes in section 2.
 
 ## 6. Open points (for Bekhan to decide)
 
-- **State list:** T15 plans `E_AIState` with HoldPost and Regroup as separate states, while the proposal table combines "Patrol / hold post" and mentions Regroup only inside Follow objective. Decide whether HoldPost and Regroup get their own rows here.
-- **Parameter names:** T17 names the ratio `K_outnumber` and adds `TokenRetry`; this file follows T05 (`K`, no `TokenRetry`). Pick one set so `DT_AIParams` matches this file.
+- ~~State list~~: decided 22 Nov 2026. HoldPost and Regroup are separate states (see section 1).
+- ~~Parameter names~~: Decided 23 Nov 2026: follow T05 (`K`, no `TokenRetry`); `TokenRetry` may be added in T28.
