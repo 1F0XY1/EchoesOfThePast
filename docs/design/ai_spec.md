@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-11-25: AI event log format (T21), see docs/eval/ai_log_format.md.
 - 2026-11-23: start values and data tables (T17).
 - 2026-11-22: Split "Patrol / hold post" into Patrol and Hold post, and gave Regroup its own row (decision by Bekhan, T15). This differs from the proposal table, which combines them.
 - 2026-11-22: v1 created from the signed proposal.

@@ -1,0 +1,76 @@
+# AI event log format
+
+**Version:** schema 1 (T21, drafted 23 Nov 2026; not yet in the repo)
+**Suggested place:** `docs/eval/ai_log_format.md`
+**Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
+
+Change log (newest first):
+- 2026-11-23: schema 1 drafted (T21).
+
+## 1. Files
+
+- One file per run, in `Saved/AILogs/` (editor and Standalone: `<project>/Saved/AILogs/`).
+- File name: `<run_id>.csv`. `run_id` = `<scenario>_<version>_seed<seed>_<start time>`, for example the shape `SC1_Full_seed7_2026.12.14-10.32.05`. The start time makes every name unique, so a repeated run never appends to or overwrites an earlier one.
+- The logger never overwrites a file: creating a file that exists fails loudly.
+- Plain text, UTF-8 without BOM, comma separator, `.` as decimal point (independent of the Windows region setting), one header line, one row per record.
+- Raw logs are never edited, cleaned or overwritten. Evaluation logs are copied unchanged into `logs/<version>/` in the repo (`logs/baseline`, `logs/naive`, `logs/full`, `logs/pilot`, `logs/scaling`). Analysis scripts read them and write results to new files in `results/`.
+
+## 2. Columns
+
+Scripts read columns **by header name**, never by position, so a column can be added later without breaking them.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `time_s` | float | Game time in seconds since the level started (**Get Game Time in Seconds**; stops when paused) |
+| `seq` | int | Row number within the run, from 0, no gaps. Orders rows written in the same frame |
+| `run_id` | text | Same on every row of a file (see section 1) |
+| `scenario` | text | `SC1` to `SC5` for the five evaluation scenarios, `STRESS` for the scaling map, `DEV` for development play |
+| `version` | text | `Baseline`, `Naive` or `Full` (T36 makes this an enum; logged by name) |
+| `seed` | int | Seed of the run; `0` in DEV |
+| `record` | text | What kind of row this is: an `E_LogRecord` name (section 3) |
+| `npc_id` | text | `GetNPCId` of the NPC (for example `D01`); empty for run rows |
+| `role` | text | `E_AIRole` name; empty for run rows |
+| `event` | text | `E_AIEvent` name (for example `ENEMY_SEEN`); empty when the row is not about an arbiter event. `None` is never written |
+| `priority` | int | Priority of `event` from `DT_EventPriority`; empty when `event` is empty |
+| `from_state` | text | `E_AIState` name; only on state rows |
+| `to_state` | text | `E_AIState` name; only on state rows |
+| `target_id` | text | `GetNPCId` of the target or source actor; `PLAYER` for the player (whatever GetNPCId returns for the player; check in T21 step 10) |
+| `detail` | text | Free text. Pairs written as `key=value` separated by `;`. Commas, quotes and line breaks are replaced by the logger |
+| `ai_ms` | float | Empty until T33 (AI time comes from Unreal Insights in T81) |
+| `fps` | float | `1 / Get World Delta Seconds` at the moment of the row. Approximate; performance results come from Unreal Insights (T81) |
+
+All enum values are written by their display name, never by number. Rows in `DT_EventPriority` and `DT_AllowedTransitions` use the same names, so the check script and the scoring scripts can compare them.
+
+## 3. Record types (`E_LogRecord`)
+
+| Record | Written by | Columns filled |
+|---|---|---|
+| `RUN_START` | Logger, first row of every file | detail: `map=...;schema=1` |
+| `RUN_END` | Logger, last row | detail: `reason=...` (`PIE_STOP`, `LEVEL_END`; T37 adds `SUCCESS`, `FAIL`, `TIMEOUT`) |
+| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...` |
+| `PERCEPTION` | Perception handler (T16, wired in T21) | npc_id, role, target_id, detail: `SIGHT_GAINED`, `SIGHT_LOST` or `HEARD;tag=...` |
+| `NOTE` | Test keys only | detail |
+| `EVENT_POSTED` | Arbiter `PostEvent` (T18) | event, priority, target_id (source) |
+| `EVENT_ACCEPTED` | Arbiter (T18) | event, priority, target_id |
+| `EVENT_QUEUED` | Arbiter (T18) | event, priority |
+| `EVENT_EXPIRED` | Arbiter, staleness (T18) | event, priority, detail: `age=...` |
+| `EVENT_PREEMPTED` | Arbiter (T18) | event (the old one), priority, detail: `by=<new event>` |
+| `STATE_CHANGE` | `SetAIState` (T19) | event (the active event, if any), from_state, to_state, detail: reason |
+| `ILLEGAL_TRANSITION` | `SetAIState` (T19) | from_state, to_state, detail: reason |
+
+Later tasks add records (for example token, recovery, watchdog and stuck records in T28, T33, T34, T35). New enumerators go at the **end** of `E_LogRecord`, and each gets a row in this table and in `RECORDS` in `check_ailog.py`.
+
+T18 issue #100 names `PREEMPTED`; this format uses `EVENT_PREEMPTED` so all arbiter records start with `EVENT_`.
+
+## 4. What the scoring needs from the log (for T40)
+
+Not results; only which rows each scenario's success condition will read.
+
+| Scenario | Rows it relies on |
+|---|---|
+| SC1 Detection and loss | `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
+| SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
+| SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
+| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33 |
+| SC5 Group coordination | token records from T28 |
+| All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |
