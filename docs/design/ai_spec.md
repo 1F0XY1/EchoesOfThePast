@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-11-26: event arbiter v1 (T18).
 - 2026-11-25: AI event log format (T21), see docs/eval/ai_log_format.md.
 - 2026-11-23: start values and data tables (T17).
 - 2026-11-22: Split "Patrol / hold post" into Patrol and Hold post, and gave Regroup its own row (decision by Bekhan, T15). This differs from the proposal table, which combines them.
@@ -48,6 +49,7 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 - **Commitment windows:** an attack swing or parry can be interrupted only by priority 1; other events are queued and evaluated when the window ends.
 - **Hysteresis:** a state is held for at least a minimum dwell time (`T_dwell`) before switching to an event of equal or lower priority.
 - **Ties and staleness:** equal priorities are resolved by the most recent, then the nearest, source; queued events older than a staleness limit (`T_stale`) are discarded.
+  Implemented in T18: an event that ties on time and distance with another is decided by posting order. Staleness is measured from the moment the event is posted and applies to queued events only; the active event is kept until it is replaced or cleared. Pre-empted events are discarded.
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.
   2. Blend out the montage.
