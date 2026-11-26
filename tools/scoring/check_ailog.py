@@ -20,7 +20,7 @@ REQUIRED = ["time_s", "seq", "run_id", "scenario", "version", "seed", "record",
 # Values of E_LogRecord (T21). Add new ones here when a later task adds them.
 RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "EVENT_POSTED", "EVENT_ACCEPTED", "EVENT_QUEUED", "EVENT_EXPIRED",
-           "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION"}
+           "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION", "EVENT_CLEARED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
 
 
