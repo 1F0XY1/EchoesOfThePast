@@ -1,0 +1,397 @@
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Root Name="BehaviorTreeGraphNode_Root_0" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Root'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Root_0'"
+   BlackboardAsset="/Script/AIModule.BlackboardData'/Game/AI/Core/BB_NPCBase.BB_NPCBase'"
+   NodePosX=16
+   NodePosY=-416
+   NodeGuid=93C84ABD4570F8432545CE9CB6640EA4
+   CustomProperties Pin (PinId=DF7690774F25C2D48DE04D9B8BB5657F,PinName="In",Direction="EGPD_Output",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_0 0BEF83F54396E949D34A63910744CFD8,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_101" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_101'"
+   Begin Object Class=/Script/AIModule.BTComposite_Selector Name="BTComposite_Selector_0" ExportPath="/Script/AIModule.BTComposite_Selector'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   Begin Object Name="BTComposite_Selector_0" ExportPath="/Script/AIModule.BTComposite_Selector'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+      Children(0)=(ChildComposite="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_102.BTComposite_Sequence_0'",Decorators=("/Script/AIModule.BTDecorator_Blackboard'BehaviorTreeGraphNode_Decorator_12.BTDecorator_Blackboard_0'"))
+      Children(1)=(ChildComposite="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_106.BTComposite_Sequence_11'",Decorators=("/Script/AIModule.BTDecorator_Blackboard'BehaviorTreeGraphNode_Decorator_13.BTDecorator_Blackboard_11'"))
+      Children(2)=(ChildComposite="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_110.BTComposite_Sequence_12'",Decorators=("/Script/AIModule.BTDecorator_Blackboard'BehaviorTreeGraphNode_Decorator_14.BTDecorator_Blackboard_12'"))
+      Children(3)=(ChildComposite="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_115.BTComposite_Sequence_13'",Decorators=("/Script/AIModule.BTDecorator_Blackboard'BehaviorTreeGraphNode_Decorator_15.BTDecorator_Blackboard_13'"))
+      Children(4)=(ChildTask="/Script/AIModule.BTTask_Wait'BehaviorTreeGraphNode_Task_120.BTTask_Wait_13'")
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_0.BTComposite_Sequence_1'"
+   End Object
+   ClassData=(ClassName="BTComposite_Selector")
+   NodeInstance="/Script/AIModule.BTComposite_Selector'BTComposite_Selector_0'"
+   CopySubNodeIndex=1
+   NodePosX=448
+   NodePosY=128
+   NodeGuid=F083E8054E9ECACD5FA839B8B365DC68
+   CustomProperties Pin (PinId=9DF5852710E64D83A36787091D8B5712,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_0 194652694FD02C659A9771AE0FCAF4A8,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=ED06198C4ADB41358E7337B9BEC43BEB,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_102 FF2A316729494527BA658051F062D0DC,BehaviorTreeGraphNode_Composite_106 D6C8239DED6C455B81D96AAF4D331A35,BehaviorTreeGraphNode_Composite_110 3DAB9F8A4B7B43758010FF71641445A7,BehaviorTreeGraphNode_Composite_115 1A7491F943C449918BEA9130499CF989,BehaviorTreeGraphNode_Task_120 118F796A9FCB4763865FF17B6146C966,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_102" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_102'"
+   Begin Object Class=/Script/AIModule.BTComposite_Sequence Name="BTComposite_Sequence_0" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_102.BTComposite_Sequence_0'"
+   End Object
+   Begin Object Name="BTComposite_Sequence_0" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_102.BTComposite_Sequence_0'"
+      Children(0)=(ChildTask="/Script/AIModule.BTTask_MoveTo'BehaviorTreeGraphNode_Task_104.BTTask_MoveTo_0'")
+      Children(1)=(ChildTask="/Game/AI/Core/BTT_StateDone.BTT_StateDone_C'BehaviorTreeGraphNode_Task_105.BTT_StateDone_C_0'")
+      NodeName="Alert"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   Decorators(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_12'"
+   ClassData=(ClassName="BTComposite_Sequence")
+   NodeInstance="/Script/AIModule.BTComposite_Sequence'BTComposite_Sequence_0'"
+   SubNodes(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_12'"
+   CopySubNodeIndex=2
+   NodePosX=-592
+   NodePosY=304
+   NodeGuid=C388F9B248DD7A6FCEA55C9FDF5A51CF
+   CustomProperties Pin (PinId=FF2A316729494527BA658051F062D0DC,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_101 ED06198C4ADB41358E7337B9BEC43BEB,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=2FE8CC98B1724A8693E29FA277096C6B,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Task_104 78FE06EE909F4F2B9090AEC78C02956A,BehaviorTreeGraphNode_Task_105 3D7ECA23D168453588405FBA5EB1073F,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_104" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_104'"
+   Begin Object Class=/Script/AIModule.BTTask_MoveTo Name="BTTask_MoveTo_0" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_104.BTTask_MoveTo_0'"
+   End Object
+   Begin Object Name="BTTask_MoveTo_0" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_104.BTTask_MoveTo_0'"
+      AcceptableRadius=(DefaultValue=100.000000)
+      bObserveBlackboardValue=True
+      BlackboardKey=(SelectedKeyName="EventGoal")
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_102.BTComposite_Sequence_0'"
+   End Object
+   ClassData=(ClassName="BTTask_MoveTo")
+   NodeInstance="/Script/AIModule.BTTask_MoveTo'BTTask_MoveTo_0'"
+   CopySubNodeIndex=3
+   NodePosX=-720
+   NodePosY=512
+   NodeGuid=6FF00C764B58D780FC9163A1709F9F91
+   CustomProperties Pin (PinId=78FE06EE909F4F2B9090AEC78C02956A,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_102 2FE8CC98B1724A8693E29FA277096C6B,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_105" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_105'"
+   Begin Object Class=/Game/AI/Core/BTT_StateDone.BTT_StateDone_C Name="BTT_StateDone_C_0" ExportPath="/Game/AI/Core/BTT_StateDone.BTT_StateDone_C'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_105.BTT_StateDone_C_0'"
+   End Object
+   Begin Object Name="BTT_StateDone_C_0" ExportPath="/Game/AI/Core/BTT_StateDone.BTT_StateDone_C'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_105.BTT_StateDone_C_0'"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_102.BTComposite_Sequence_0'"
+   End Object
+   ClassData=(AssetName="BTT_StateDone",GeneratedClassPackage="/Game/AI/Core/BTT_StateDone",ClassName="BTT_StateDone_C")
+   NodeInstance="/Game/AI/Core/BTT_StateDone.BTT_StateDone_C'BTT_StateDone_C_0'"
+   CopySubNodeIndex=4
+   NodePosX=-496
+   NodePosY=480
+   NodeGuid=449EFABB49EAB572A527DE937B2ABBA3
+   CustomProperties Pin (PinId=3D7ECA23D168453588405FBA5EB1073F,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_102 2FE8CC98B1724A8693E29FA277096C6B,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_106" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_106'"
+   Begin Object Class=/Script/AIModule.BTComposite_Sequence Name="BTComposite_Sequence_11" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_106.BTComposite_Sequence_11'"
+   End Object
+   Begin Object Name="BTComposite_Sequence_11" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_106.BTComposite_Sequence_11'"
+      Children(0)=(ChildTask="/Script/AIModule.BTTask_MoveTo'BehaviorTreeGraphNode_Task_108.BTTask_MoveTo_11'")
+      Children(1)=(ChildTask="/Script/AIModule.BTTask_Wait'BehaviorTreeGraphNode_Task_109.BTTask_Wait_0'")
+      NodeName="Investigate"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   Decorators(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_13'"
+   ClassData=(ClassName="BTComposite_Sequence")
+   NodeInstance="/Script/AIModule.BTComposite_Sequence'BTComposite_Sequence_11'"
+   SubNodes(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_13'"
+   CopySubNodeIndex=5
+   NodePosX=-96
+   NodePosY=304
+   NodeGuid=0471EC1D490F29588056118AFAF341CD
+   CustomProperties Pin (PinId=D6C8239DED6C455B81D96AAF4D331A35,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_101 ED06198C4ADB41358E7337B9BEC43BEB,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=ACAD2180ECE24B1297E1EEBB4F6EE221,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Task_108 46F9684736694F2CA83BB45F07CED1CA,BehaviorTreeGraphNode_Task_109 43F4DDB39D6649A59488C50C27F3221A,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_108" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_108'"
+   Begin Object Class=/Script/AIModule.BTTask_MoveTo Name="BTTask_MoveTo_11" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_108.BTTask_MoveTo_11'"
+   End Object
+   Begin Object Name="BTTask_MoveTo_11" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_108.BTTask_MoveTo_11'"
+      AcceptableRadius=(DefaultValue=100.000000)
+      bObserveBlackboardValue=True
+      BlackboardKey=(SelectedKeyName="EventGoal")
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_106.BTComposite_Sequence_11'"
+   End Object
+   ClassData=(ClassName="BTTask_MoveTo")
+   NodeInstance="/Script/AIModule.BTTask_MoveTo'BTTask_MoveTo_11'"
+   CopySubNodeIndex=6
+   NodePosX=-192
+   NodePosY=480
+   NodeGuid=7709C7D344DBE0F10E9266998C64319C
+   CustomProperties Pin (PinId=46F9684736694F2CA83BB45F07CED1CA,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_106 ACAD2180ECE24B1297E1EEBB4F6EE221,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_109" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_109'"
+   Begin Object Class=/Script/AIModule.BTTask_Wait Name="BTTask_Wait_0" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_109.BTTask_Wait_0'"
+   End Object
+   Begin Object Name="BTTask_Wait_0" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_109.BTTask_Wait_0'"
+      WaitTime=(DefaultValue=30.000000)
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_106.BTComposite_Sequence_11'"
+   End Object
+   ClassData=(ClassName="BTTask_Wait")
+   NodeInstance="/Script/AIModule.BTTask_Wait'BTTask_Wait_0'"
+   CopySubNodeIndex=7
+   NodePosY=480
+   NodeGuid=220290684C7338A5AE569B957211A81A
+   CustomProperties Pin (PinId=43F4DDB39D6649A59488C50C27F3221A,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_106 ACAD2180ECE24B1297E1EEBB4F6EE221,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_110" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_110'"
+   Begin Object Class=/Script/AIModule.BTComposite_Sequence Name="BTComposite_Sequence_12" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_110.BTComposite_Sequence_12'"
+   End Object
+   Begin Object Name="BTComposite_Sequence_12" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_110.BTComposite_Sequence_12'"
+      Children(0)=(ChildTask="/Script/AIModule.BTTask_MoveTo'BehaviorTreeGraphNode_Task_112.BTTask_MoveTo_12'")
+      Children(1)=(ChildTask="/Game/AI/Core/BTT_FacePost.BTT_FacePost_C'BehaviorTreeGraphNode_Task_113.BTT_FacePost_C_0'")
+      Children(2)=(ChildTask="/Script/AIModule.BTTask_Wait'BehaviorTreeGraphNode_Task_114.BTTask_Wait_11'")
+      NodeName="HoldPost"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   Decorators(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_14'"
+   ClassData=(ClassName="BTComposite_Sequence")
+   NodeInstance="/Script/AIModule.BTComposite_Sequence'BTComposite_Sequence_12'"
+   SubNodes(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_14'"
+   CopySubNodeIndex=8
+   NodePosX=496
+   NodePosY=304
+   NodeGuid=323DD64D4937CB457498E1B3CEC043DA
+   CustomProperties Pin (PinId=3DAB9F8A4B7B43758010FF71641445A7,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_101 ED06198C4ADB41358E7337B9BEC43BEB,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=EFB90008DC8D47FB810C50CAE508D262,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Task_112 3EDC6DF353E04CFDAC4B0EF10C6094D2,BehaviorTreeGraphNode_Task_113 7754B930EFC94422A8C154420C8D8A04,BehaviorTreeGraphNode_Task_114 482E726D74604F1F8BDF802109F75425,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_112" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_112'"
+   Begin Object Class=/Script/AIModule.BTTask_MoveTo Name="BTTask_MoveTo_12" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_112.BTTask_MoveTo_12'"
+   End Object
+   Begin Object Name="BTTask_MoveTo_12" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_112.BTTask_MoveTo_12'"
+      AcceptableRadius=(DefaultValue=50.000000)
+      BlackboardKey=(SelectedKeyName="PostLocation")
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_110.BTComposite_Sequence_12'"
+   End Object
+   ClassData=(ClassName="BTTask_MoveTo")
+   NodeInstance="/Script/AIModule.BTTask_MoveTo'BTTask_MoveTo_12'"
+   CopySubNodeIndex=9
+   NodePosX=352
+   NodePosY=480
+   NodeGuid=3DF5E5E445FFA04A10F603ABDD64A431
+   CustomProperties Pin (PinId=3EDC6DF353E04CFDAC4B0EF10C6094D2,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_110 EFB90008DC8D47FB810C50CAE508D262,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_113" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_113'"
+   Begin Object Class=/Game/AI/Core/BTT_FacePost.BTT_FacePost_C Name="BTT_FacePost_C_0" ExportPath="/Game/AI/Core/BTT_FacePost.BTT_FacePost_C'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_113.BTT_FacePost_C_0'"
+   End Object
+   Begin Object Name="BTT_FacePost_C_0" ExportPath="/Game/AI/Core/BTT_FacePost.BTT_FacePost_C'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_113.BTT_FacePost_C_0'"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_110.BTComposite_Sequence_12'"
+   End Object
+   ClassData=(AssetName="BTT_FacePost",GeneratedClassPackage="/Game/AI/Core/BTT_FacePost",ClassName="BTT_FacePost_C")
+   NodeInstance="/Game/AI/Core/BTT_FacePost.BTT_FacePost_C'BTT_FacePost_C_0'"
+   CopySubNodeIndex=10
+   NodePosX=560
+   NodePosY=480
+   NodeGuid=63EF11714B770BA6E98A20AA66FA30DB
+   CustomProperties Pin (PinId=7754B930EFC94422A8C154420C8D8A04,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_110 EFB90008DC8D47FB810C50CAE508D262,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_114" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_114'"
+   Begin Object Class=/Script/AIModule.BTTask_Wait Name="BTTask_Wait_11" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_114.BTTask_Wait_11'"
+   End Object
+   Begin Object Name="BTTask_Wait_11" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_114.BTTask_Wait_11'"
+      WaitTime=(DefaultValue=2.000000)
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_110.BTComposite_Sequence_12'"
+   End Object
+   ClassData=(ClassName="BTTask_Wait")
+   NodeInstance="/Script/AIModule.BTTask_Wait'BTTask_Wait_11'"
+   CopySubNodeIndex=11
+   NodePosX=752
+   NodePosY=480
+   NodeGuid=0948D5B44FFE74894E157DAEE1BFDA1F
+   CustomProperties Pin (PinId=482E726D74604F1F8BDF802109F75425,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_110 EFB90008DC8D47FB810C50CAE508D262,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_115" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_115'"
+   Begin Object Class=/Script/AIModule.BTComposite_Sequence Name="BTComposite_Sequence_13" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_115.BTComposite_Sequence_13'"
+   End Object
+   Begin Object Name="BTComposite_Sequence_13" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_115.BTComposite_Sequence_13'"
+      Children(0)=(ChildTask="/Game/AI/Core/BTT_NextPatrolPoint.BTT_NextPatrolPoint_C'BehaviorTreeGraphNode_Task_117.BTT_NextPatrolPoint_C_0'")
+      Children(1)=(ChildTask="/Script/AIModule.BTTask_MoveTo'BehaviorTreeGraphNode_Task_118.BTTask_MoveTo_13'")
+      Children(2)=(ChildTask="/Script/AIModule.BTTask_Wait'BehaviorTreeGraphNode_Task_119.BTTask_Wait_12'")
+      NodeName="Patrol"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   Decorators(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_15'"
+   ClassData=(ClassName="BTComposite_Sequence")
+   NodeInstance="/Script/AIModule.BTComposite_Sequence'BTComposite_Sequence_13'"
+   SubNodes(0)="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'BehaviorTreeGraphNode_Decorator_15'"
+   CopySubNodeIndex=12
+   NodePosX=1152
+   NodePosY=304
+   NodeGuid=399BB83A427371D9B37EA6AA3A4CE1C3
+   CustomProperties Pin (PinId=1A7491F943C449918BEA9130499CF989,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_101 ED06198C4ADB41358E7337B9BEC43BEB,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=1FC5623DB12D452A93ED02867F7838A2,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Task_117 6BEAB7F440BD481DAB328F9926ED6631,BehaviorTreeGraphNode_Task_118 67998255A17D455C9A0F6A4A7D9C3AD2,BehaviorTreeGraphNode_Task_119 BAAF8CCD5EDA4DA2BA7A5B3FFC9568A9,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_117" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_117'"
+   Begin Object Class=/Game/AI/Core/BTT_NextPatrolPoint.BTT_NextPatrolPoint_C Name="BTT_NextPatrolPoint_C_0" ExportPath="/Game/AI/Core/BTT_NextPatrolPoint.BTT_NextPatrolPoint_C'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_117.BTT_NextPatrolPoint_C_0'"
+   End Object
+   Begin Object Name="BTT_NextPatrolPoint_C_0" ExportPath="/Game/AI/Core/BTT_NextPatrolPoint.BTT_NextPatrolPoint_C'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_117.BTT_NextPatrolPoint_C_0'"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_115.BTComposite_Sequence_13'"
+   End Object
+   ClassData=(AssetName="BTT_NextPatrolPoint",GeneratedClassPackage="/Game/AI/Core/BTT_NextPatrolPoint",ClassName="BTT_NextPatrolPoint_C")
+   NodeInstance="/Game/AI/Core/BTT_NextPatrolPoint.BTT_NextPatrolPoint_C'BTT_NextPatrolPoint_C_0'"
+   CopySubNodeIndex=13
+   NodePosX=1008
+   NodePosY=480
+   NodeGuid=33DA8C494B90B2147FC7A58D7526301B
+   CustomProperties Pin (PinId=6BEAB7F440BD481DAB328F9926ED6631,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_115 1FC5623DB12D452A93ED02867F7838A2,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_118" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_118'"
+   Begin Object Class=/Script/AIModule.BTTask_MoveTo Name="BTTask_MoveTo_13" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_118.BTTask_MoveTo_13'"
+   End Object
+   Begin Object Name="BTTask_MoveTo_13" ExportPath="/Script/AIModule.BTTask_MoveTo'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_118.BTTask_MoveTo_13'"
+      AcceptableRadius=(DefaultValue=50.000000)
+      BlackboardKey=(SelectedKeyName="PatrolPoint")
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_115.BTComposite_Sequence_13'"
+   End Object
+   ClassData=(ClassName="BTTask_MoveTo")
+   NodeInstance="/Script/AIModule.BTTask_MoveTo'BTTask_MoveTo_13'"
+   CopySubNodeIndex=14
+   NodePosX=1248
+   NodePosY=480
+   NodeGuid=48EE8AF942377E168BE189ADCAB4B343
+   CustomProperties Pin (PinId=67998255A17D455C9A0F6A4A7D9C3AD2,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_115 1FC5623DB12D452A93ED02867F7838A2,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_119" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_119'"
+   Begin Object Class=/Script/AIModule.BTTask_Wait Name="BTTask_Wait_12" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_119.BTTask_Wait_12'"
+   End Object
+   Begin Object Name="BTTask_Wait_12" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_119.BTTask_Wait_12'"
+      WaitTime=(DefaultValue=1.500000)
+      RandomDeviation=(DefaultValue=0.500000)
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_115.BTComposite_Sequence_13'"
+   End Object
+   ClassData=(ClassName="BTTask_Wait")
+   NodeInstance="/Script/AIModule.BTTask_Wait'BTTask_Wait_12'"
+   CopySubNodeIndex=15
+   NodePosX=1456
+   NodePosY=480
+   NodeGuid=3250E66544F2F4A6AA7CE9906FBCD772
+   CustomProperties Pin (PinId=BAAF8CCD5EDA4DA2BA7A5B3FFC9568A9,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_115 1FC5623DB12D452A93ED02867F7838A2,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task Name="BehaviorTreeGraphNode_Task_120" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Task'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_120'"
+   Begin Object Class=/Script/AIModule.BTTask_Wait Name="BTTask_Wait_13" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_120.BTTask_Wait_13'"
+   End Object
+   Begin Object Name="BTTask_Wait_13" ExportPath="/Script/AIModule.BTTask_Wait'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Task_120.BTTask_Wait_13'"
+      WaitTime=(DefaultValue=1.000000)
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   ClassData=(ClassName="BTTask_Wait")
+   NodeInstance="/Script/AIModule.BTTask_Wait'BTTask_Wait_13'"
+   CopySubNodeIndex=16
+   NodePosX=1696
+   NodePosY=304
+   NodeGuid=00F202E64DAE64137E0E2198D84DDD65
+   CustomProperties Pin (PinId=118F796A9FCB4763865FF17B6146C966,PinName="In",PinType.PinCategory="SingleComposite",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_101 ED06198C4ADB41358E7337B9BEC43BEB,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_1" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_1'"
+   Begin Object Class=/Script/AIModule.BTComposite_Selector Name="BTComposite_Selector_1" ExportPath="/Script/AIModule.BTComposite_Selector'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_1.BTComposite_Selector_1'"
+   End Object
+   Begin Object Name="BTComposite_Selector_1" ExportPath="/Script/AIModule.BTComposite_Selector'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_1.BTComposite_Selector_1'"
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Sequence'BehaviorTreeGraphNode_Composite_0.BTComposite_Sequence_1'"
+   End Object
+   ClassData=(ClassName="BTComposite_Selector")
+   NodeInstance="/Script/AIModule.BTComposite_Selector'BTComposite_Selector_1'"
+   CopySubNodeIndex=17
+   NodePosX=-512
+   NodePosY=32
+   NodeGuid=810577794D0D040883D164A2E58E3445
+   CustomProperties Pin (PinId=0DC3DE8E4F38D20D7E8D98BFF5527D33,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_0 194652694FD02C659A9771AE0FCAF4A8,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=C810EA184CCA63B7D7827097759964C2,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite Name="BehaviorTreeGraphNode_Composite_0" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Composite'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_0'"
+   Begin Object Class=/Script/AIModule.BTComposite_Sequence Name="BTComposite_Sequence_1" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_0.BTComposite_Sequence_1'"
+   End Object
+   Begin Object Name="BTComposite_Sequence_1" ExportPath="/Script/AIModule.BTComposite_Sequence'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Composite_0.BTComposite_Sequence_1'"
+      Children(0)=(ChildComposite="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_1.BTComposite_Selector_1'")
+      Children(1)=(ChildComposite="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'")
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+   End Object
+   ClassData=(ClassName="BTComposite_Sequence")
+   NodeInstance="/Script/AIModule.BTComposite_Sequence'BTComposite_Sequence_1'"
+   CopySubNodeIndex=18
+   NodePosX=-32
+   NodePosY=-192
+   NodeGuid=F3A93B84425DF6B0F4994FABF24A758A
+   CustomProperties Pin (PinId=0BEF83F54396E949D34A63910744CFD8,PinName="In",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Root_0 DF7690774F25C2D48DE04D9B8BB5657F,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+   CustomProperties Pin (PinId=194652694FD02C659A9771AE0FCAF4A8,PinName="Out",Direction="EGPD_Output",PinType.PinCategory="MultipleNodes",PinType.PinSubCategory="",PinType.PinSubCategoryObject=None,PinType.PinSubCategoryMemberReference=(),PinType.PinValueType=(),PinType.ContainerType=None,PinType.bIsReference=False,PinType.bIsConst=False,PinType.bIsWeakPointer=False,PinType.bIsUObjectWrapper=False,PinType.bSerializeAsSinglePrecisionFloat=False,LinkedTo=(BehaviorTreeGraphNode_Composite_1 0DC3DE8E4F38D20D7E8D98BFF5527D33,BehaviorTreeGraphNode_Composite_101 9DF5852710E64D83A36787091D8B5712,),PersistentGuid=00000000000000000000000000000000,bHidden=False,bNotConnectable=False,bDefaultValueIsReadOnly=False,bDefaultValueIsIgnored=False,bAdvancedView=False,bOrphanedPin=False,)
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator Name="BehaviorTreeGraphNode_Decorator_12" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_12'"
+   Begin Object Class=/Script/AIModule.BTDecorator_Blackboard Name="BTDecorator_Blackboard_0" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_12.BTDecorator_Blackboard_0'"
+   End Object
+   Begin Object Name="BTDecorator_Blackboard_0" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_12.BTDecorator_Blackboard_0'"
+      IntValue=3
+      StringValue="E_AIState::NewEnumerator7"
+      CachedDescription="AIState Is Equal To Alert"
+      NotifyObserver=ValueChange
+      BlackboardKey=(SelectedKeyName="AIState")
+      FlowAbortMode=Both
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   ClassData=(ClassName="BTDecorator_Blackboard")
+   NodeInstance="/Script/AIModule.BTDecorator_Blackboard'BTDecorator_Blackboard_0'"
+   CopySubNodeIndex=2
+   NodeGuid=F7F173894E6E20AA3870F68BC0AAA304
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator Name="BehaviorTreeGraphNode_Decorator_13" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_13'"
+   Begin Object Class=/Script/AIModule.BTDecorator_Blackboard Name="BTDecorator_Blackboard_11" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_13.BTDecorator_Blackboard_11'"
+   End Object
+   Begin Object Name="BTDecorator_Blackboard_11" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_13.BTDecorator_Blackboard_11'"
+      IntValue=2
+      StringValue="E_AIState::NewEnumerator6"
+      CachedDescription="AIState Is Equal To Investigate"
+      NotifyObserver=ValueChange
+      BlackboardKey=(SelectedKeyName="AIState")
+      FlowAbortMode=Both
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   ClassData=(ClassName="BTDecorator_Blackboard")
+   NodeInstance="/Script/AIModule.BTDecorator_Blackboard'BTDecorator_Blackboard_11'"
+   CopySubNodeIndex=5
+   NodeGuid=C661E4224AFD12346033E3B2DEDFB3E5
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator Name="BehaviorTreeGraphNode_Decorator_14" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_14'"
+   Begin Object Class=/Script/AIModule.BTDecorator_Blackboard Name="BTDecorator_Blackboard_12" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_14.BTDecorator_Blackboard_12'"
+   End Object
+   Begin Object Name="BTDecorator_Blackboard_12" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_14.BTDecorator_Blackboard_12'"
+      IntValue=1
+      StringValue="E_AIState::NewEnumerator5"
+      CachedDescription="AIState Is Equal To HoldPost"
+      NotifyObserver=ValueChange
+      BlackboardKey=(SelectedKeyName="AIState")
+      FlowAbortMode=Both
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   ClassData=(ClassName="BTDecorator_Blackboard")
+   NodeInstance="/Script/AIModule.BTDecorator_Blackboard'BTDecorator_Blackboard_12'"
+   CopySubNodeIndex=8
+   NodeGuid=E968AA86412565973A25089B257F2BC3
+End Object
+Begin Object Class=/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator Name="BehaviorTreeGraphNode_Decorator_15" ExportPath="/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_Decorator'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_15'"
+   Begin Object Class=/Script/AIModule.BTDecorator_Blackboard Name="BTDecorator_Blackboard_13" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_15.BTDecorator_Blackboard_13'"
+   End Object
+   Begin Object Name="BTDecorator_Blackboard_13" ExportPath="/Script/AIModule.BTDecorator_Blackboard'/Game/AI/Core/BT_Defender.BT_Defender:Behavior Tree.BehaviorTreeGraphNode_Decorator_15.BTDecorator_Blackboard_13'"
+      StringValue="E_AIState::NewEnumerator4"
+      CachedDescription="AIState Is Equal To Patrol"
+      NotifyObserver=ValueChange
+      BlackboardKey=(SelectedKeyName="AIState")
+      FlowAbortMode=Both
+      TreeAsset="/Script/AIModule.BehaviorTree'/Game/AI/Core/BT_Defender.BT_Defender'"
+      ParentNode="/Script/AIModule.BTComposite_Selector'BehaviorTreeGraphNode_Composite_101.BTComposite_Selector_0'"
+   End Object
+   ClassData=(ClassName="BTDecorator_Blackboard")
+   NodeInstance="/Script/AIModule.BTDecorator_Blackboard'BTDecorator_Blackboard_13'"
+   CopySubNodeIndex=12
+   NodeGuid=E1C4F95F40105DAE85E0ADA3C9C96261
+End Object

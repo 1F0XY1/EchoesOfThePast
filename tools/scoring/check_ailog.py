@@ -15,6 +15,17 @@ State checks (T19, FR2), per NPC:
 - every STATE_CHANGE starts where the NPC's previous state row ended;
 - an ILLEGAL_TRANSITION pair is NOT a row of DT_AllowedTransitions
   (otherwise the guard refused a legal change).
+
+Timing checks (T20, FR2, scenario 1), per NPC. T_lose and T_search are read
+from that NPC's PARAMS row (key=value pairs in detail), never typed here:
+- each Chase > Search STATE_CHANGE comes at least T_lose after the NPC's last
+  PERCEPTION SIGHT_LOST, with no SIGHT_GAINED between them;
+- each Search > Patrol or Search > HoldPost STATE_CHANGE with reason
+  search_timeout comes at least T_search after the NPC entered Search.
+SIGHT_GAINED / SIGHT_LOST are counted per NPC for any target (T16 keeps one
+HasSight flag per NPC; per-target sight comes with T35).
+--tol (seconds) allows a row to come slightly early; the default only covers
+the rounding of time_s in the file.
 """
 import argparse
 import csv
@@ -46,9 +57,28 @@ def table_pairs(path):
         return {(row["From"].strip(), row["To"].strip()) for row in csv.DictReader(f)}
 
 
-def check(path, events, states, allowed):
+def parse_detail(detail):
+    """'a=1;b=x' -> {'a': '1', 'b': 'x'}; a part without '=' maps to ''."""
+    out = {}
+    for part in detail.split(";"):
+        if part:
+            k, _, v = part.partition("=")
+            out[k.strip()] = v.strip()
+    return out
+
+
+def param(params, npc, key):
+    """Float value of key in npc's PARAMS row, or None if missing."""
+    try:
+        return float(params[npc][key])
+    except (KeyError, ValueError):
+        return None
+
+
+def check(path, events, states, allowed, tol=0.001):
     errors, warnings = [], []
-    counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0}
+    counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
+              "lose_checked": 0, "search_checked": 0}
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         missing = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
@@ -66,6 +96,9 @@ def check(path, events, states, allowed):
         errors.append(f"more than one run_id in the file: {sorted(run_ids)}")
     prev_seq, prev_t = None, None
     current = {}  # npc_id -> last state written by STATE_INIT or STATE_CHANGE
+    params = {}  # npc_id -> PARAMS detail as a dict (T20 timing checks)
+    lost_at = {}  # npc_id -> time_s of last SIGHT_LOST, None after SIGHT_GAINED
+    search_at = {}  # npc_id -> time_s the NPC entered Search
     for i, r in enumerate(rows, start=2):  # line 1 is the header
         where = f"line {i}"
         if len(r) != len(REQUIRED) or None in r:
@@ -97,6 +130,14 @@ def check(path, events, states, allowed):
 
         # State checks (T19)
         npc, frm, to = r["npc_id"], r["from_state"], r["to_state"]
+        detail = parse_detail(r["detail"])
+        if rec == "PARAMS" and npc:
+            params[npc] = detail
+        elif rec == "PERCEPTION" and npc:
+            if "SIGHT_LOST" in detail:
+                lost_at[npc] = t
+            elif "SIGHT_GAINED" in detail:
+                lost_at[npc] = None
         if rec in counts:
             counts[rec] += 1
         if rec == "STATE_INIT":
@@ -121,6 +162,32 @@ def check(path, events, states, allowed):
                 if (frm, to) not in allowed:
                     errors.append(f"{where}: {npc} {frm} > {to} is not in DT_AllowedTransitions")
                 current[npc] = to
+                # Timing checks (T20)
+                if frm == "Chase" and to == "Search":
+                    counts["lose_checked"] += 1
+                    t_lose = param(params, npc, "T_lose")
+                    lost = lost_at.get(npc)
+                    if t_lose is None:
+                        errors.append(f"{where}: {npc} Chase > Search, but no T_lose in its PARAMS row")
+                    elif lost is None:
+                        errors.append(f"{where}: {npc} Chase > Search without a SIGHT_LOST "
+                                      f"(after the last SIGHT_GAINED) before it")
+                    elif t - lost < t_lose - tol:
+                        errors.append(f"{where}: {npc} Chase > Search {t - lost:.3f} s after "
+                                      f"SIGHT_LOST, less than T_lose {t_lose}")
+                if frm == "Search" and to in ("Patrol", "HoldPost")                         and detail.get("reason") == "search_timeout":
+                    counts["search_checked"] += 1
+                    t_search = param(params, npc, "T_search")
+                    entered = search_at.get(npc)
+                    if t_search is None:
+                        errors.append(f"{where}: {npc} Search > {to}, but no T_search in its PARAMS row")
+                    elif entered is None:
+                        errors.append(f"{where}: {npc} Search > {to} search_timeout, but no Search entry seen")
+                    elif t - entered < t_search - tol:
+                        errors.append(f"{where}: {npc} Search > {to} search_timeout {t - entered:.3f} s "
+                                      f"after entering Search, less than T_search {t_search}")
+                if to == "Search":
+                    search_at[npc] = t
             elif (frm, to) in allowed:
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
     return errors, warnings, len(rows), counts
@@ -131,6 +198,8 @@ def main():
     p.add_argument("logs", nargs="+")
     p.add_argument("--tables", default=os.path.join("docs", "design", "Tables"))
     p.add_argument("--report", help="write the report to this NEW file")
+    p.add_argument("--tol", type=float, default=0.001,
+                   help="seconds a timed row may come early (T20 checks); default 0.001")
     a = p.parse_args()
     events = table_names(os.path.join(a.tables, "DT_EventPriority.csv"), ["---"])
     trans = os.path.join(a.tables, "DT_AllowedTransitions.csv")
@@ -138,11 +207,12 @@ def main():
     allowed = table_pairs(trans)
     lines, failed = [], 0
     for path in a.logs:
-        errors, warnings, n, counts = check(path, events, states, allowed)
+        errors, warnings, n, counts = check(path, events, states, allowed, a.tol)
         status = "OK" if not errors else "ERRORS"
         failed += bool(errors)
         lines.append(f"{path}: {status}, {n} rows, {counts['STATE_INIT']} STATE_INIT, "
-                     f"{counts['STATE_CHANGE']} STATE_CHANGE, {counts['ILLEGAL_TRANSITION']} ILLEGAL_TRANSITION")
+                     f"{counts['STATE_CHANGE']} STATE_CHANGE, {counts['ILLEGAL_TRANSITION']} ILLEGAL_TRANSITION, "
+                     f"{counts['lose_checked']} T_lose checks, {counts['search_checked']} T_search checks")
         lines += [f"  ERROR {e}" for e in errors[:50]]
         lines += [f"  WARNING {w}" for w in warnings]
     text = "\n".join(lines)
