@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-11-29: defender states part 1 and transition guard (T19). Investigate can now return to Hold post (new row `Investigate_HoldPost`); `T_investigate` meaning updated to match. `R_alarm` for ALARM is to be confirmed.
 - 2026-11-26: event arbiter v1 (T18).
 - 2026-11-25: AI event log format (T21), see docs/eval/ai_log_format.md.
 - 2026-11-23: start values and data tables (T17).
@@ -22,7 +23,7 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 |---|---|---|
 | Patrol | Default for NPCs with a patrol route; search timed out | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
 | Hold post | Default for NPCs with an assigned post; assigned position reached (from Alert); fall-back point reached; regroup finished | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
-| Investigate | Hearing stimulus and no enemy in sight | Enemy seen (Chase); alarm (Alert); nothing found within `T_investigate` (Patrol) |
+| Investigate | Hearing stimulus and no enemy in sight | Enemy seen (Chase); alarm (Alert); nothing found within `T_investigate` (Patrol, or Hold post for an NPC with a post) |
 | Alert | Alarm event or ally death within `R_alarm` | Enemy seen (Chase); assigned position reached (Hold post) |
 | Chase | Valid enemy perceived by sight | Within engage radius: token held (Attack) or not (Wait/circle); sight lost longer than `T_lose` (Search) |
 | Wait / circle | Within engage radius without a token | Token granted (Attack); target leaves radius (Chase); outnumbered (Fall back) |
@@ -50,6 +51,13 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 - **Hysteresis:** a state is held for at least a minimum dwell time (`T_dwell`) before switching to an event of equal or lower priority.
 - **Ties and staleness:** equal priorities are resolved by the most recent, then the nearest, source; queued events older than a staleness limit (`T_stale`) are discarded.
   Implemented in T18: an event that ties on time and distance with another is decided by posting order. Staleness is measured from the moment the event is posted and applies to queued events only; the active event is kept until it is replaced or cleared. Pre-empted events are discarded.
+- **Implemented in T19 (states Patrol, Hold post, Investigate, Alert):**
+  - All state changes go through `SetAIState` on the controller. Its guard is `DT_AllowedTransitions`; a refused change is logged as `ILLEGAL_TRANSITION` and leaves state, timer and Blackboard unchanged.
+  - The spawn state is Patrol for an NPC with a patrol route, otherwise Hold post (the NPC's placement location and rotation are its post). It is logged as `STATE_INIT`.
+  - `R_alarm` applies to both ALARM and ALLY_DIED. **To be confirmed** (open question 3 in the T19 plan): T19 is built this way, but the decision is not yet confirmed.
+  - The priority 4 rule "change state only if the NPC is not engaged with a valid target" is checked in the state logic, not in the arbiter.
+  - A state clears its event only after it has changed state. Events the states do not handle yet stay active and are logged once as a `NOTE`.
+  - The arbiter's `PostEvent` decides "accepted" with an `IsPending` check, so an event accepted and cleared in the same evaluation is not also logged as queued.
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.
   2. Blend out the montage.
@@ -69,7 +77,7 @@ Start values from issue #99, not results; tuned in T42, frozen in T76. They are 
 
 | Parameter | Meaning | Start value | Frozen value |
 |---|---|---|---|
-| `T_investigate` | Time to investigate a noise before returning to Patrol | 6.0 s | set in T76 |
+| `T_investigate` | Time to investigate a noise before returning to the home state (Patrol, or Hold post for an NPC with a post) | 6.0 s | set in T76 |
 | `R_alarm` | Radius within which an alarm or ally death triggers Alert | 3000.0 cm | set in T76 |
 | `T_lose` | Time without sight before Chase becomes Search | 3.0 s | set in T76 |
 | `T_search` | Time spent searching before returning to Patrol | 8.0 s | set in T76 |

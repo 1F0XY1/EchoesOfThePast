@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-11-29: defender states part 1 (T19): record `STATE_INIT` added; state rows and reason codes described from the DEV logs of 29 Nov 2026 (section 3.2); SC1 relies on `STATE_INIT`; note on the arbiter's `IsPending` check (section 3.1). `RUN_END` reason text matches the logs (`End Play in Editor`).
 - 2026-11-26: event arbiter v1 (T18): record `EVENT_CLEARED` added; arbiter rows and detail keys described from the DEV logs of 26 Nov 2026 (section 3.1).
 - 2026-11-23: schema 1 drafted (T21).
 
@@ -47,7 +48,7 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | Record | Written by | Columns filled |
 |---|---|---|
 | `RUN_START` | Logger, first row of every file | detail: `map=...;schema=1` |
-| `RUN_END` | Logger, last row | detail: `reason=...` (`PIE_STOP`, `LEVEL_END`; T37 adds `SUCCESS`, `FAIL`, `TIMEOUT`) |
+| `RUN_END` | Logger, last row | detail: `reason=...` (`End Play in Editor` when PIE stops; `LEVEL_END` not seen yet; T37 adds `SUCCESS`, `FAIL`, `TIMEOUT`) |
 | `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...` |
 | `PERCEPTION` | Perception handler (T16, wired in T21) | npc_id, role, target_id, detail: `SIGHT_GAINED`, `SIGHT_LOST` or `HEARD;tag=...` |
 | `NOTE` | Test keys only | detail |
@@ -57,8 +58,9 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `EVENT_EXPIRED` | Arbiter, staleness (T18): a queued event older than `T_stale` is dropped | event, priority, target_id, detail: `id=...;age=...` |
 | `EVENT_PREEMPTED` | Arbiter (T18): the active event is replaced and discarded | event (the old one), priority, target_id, detail: `id=...;by=<new event>;rule=...` |
 | `EVENT_CLEARED` | Arbiter `ClearActiveEvent` and `ResetArbiter` (T18) | `ClearActiveEvent`: event, priority, target_id of the cleared event, detail: `id=...;reason=...`. `ResetArbiter`: event, priority and target_id empty, detail: `reset;reason=...;dropped=n` |
-| `STATE_CHANGE` | `SetAIState` (T19) | event (the active event, if any), from_state, to_state, detail: reason |
-| `ILLEGAL_TRANSITION` | `SetAIState` (T19) | from_state, to_state, detail: reason |
+| `STATE_CHANGE` | `SetAIState` (T19) | npc_id, role, event and priority (the active event, if any), from_state, to_state, detail: `reason=<code>` (section 3.2) |
+| `ILLEGAL_TRANSITION` | `SetAIState` (T19): the pair is not in `DT_AllowedTransitions`; state, timer and Blackboard stay unchanged | npc_id, role, event (the active event, if any), from_state, to_state, detail: `reason=<code>` (section 3.2) |
+| `STATE_INIT` | `InitAIState` (T19), once per NPC on possess: the spawn state | npc_id, role, to_state, detail: `reason=init_patrol` or `reason=init_post`. from_state is empty (the spawn state has no "from"). Allies write it too: the DEV logs of 29 Nov 2026 have 4 rows per file (D01, D02, D03, A01) |
 
 Later tasks add records (for example token, recovery, watchdog and stuck records in T28, T33, T34, T35). New enumerators go at the **end** of `E_LogRecord`, and each gets a row in this table and in `RECORDS` in `check_ailog.py`.
 
@@ -83,13 +85,37 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 
 Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
 
+Since T19 (29 Nov 2026), `PostEvent` decides "accepted" with an `IsPending(Id)` check: the new event counts as accepted when it is no longer in the queue after evaluation. Before this fix, an event that was accepted and cleared in the same evaluation (for example ALLY_DIED out of range) also got an `EVENT_QUEUED` row behind itself (seen in `Saved/AILogs/DEV_Full_seed0_20261129-151314.csv`, `behind=ALLY_DIED;rule=order`). DEV logs written before the fix can contain such rows; that `rule=order` row is not a real tie.
+
+### 3.2 State reason codes (T19)
+
+The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on the `EVENT_CLEARED` rows written by the states. "Seen" means the code appears in the DEV logs of 29 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261129-*.csv`).
+
+| Code | On record | Meaning | Seen |
+|---|---|---|---|
+| `init_patrol` | `STATE_INIT` | Spawn state Patrol (the NPC has a patrol route) | yes |
+| `init_post` | `STATE_INIT` | Spawn state Hold post (no route; the placement location and rotation are the post) | yes |
+| `noise` | `STATE_CHANGE` | Patrol or Hold post > Investigate on a NOISE event | yes |
+| `ALARM`, `ALLY_DIED` | `STATE_CHANGE` | > Alert on a group event within `R_alarm`; the code is the event name | `ALARM` yes, `ALLY_DIED` not yet |
+| `investigate_timeout` | `STATE_CHANGE` | Investigate > home state (Patrol or Hold post) after `T_investigate` | yes |
+| `position_reached` | `STATE_CHANGE` | Alert > Hold post on arrival; the arrival point becomes the new post | yes |
+| `test_illegal` | `ILLEGAL_TRANSITION` | Forced illegal change from test key H (Patrol or Hold post > Attack) | yes |
+| `investigate_done` | `EVENT_CLEARED` | The NOISE is cleared after Investigate ended | yes |
+| `alert_done` | `EVENT_CLEARED` | The ALARM or ALLY_DIED is cleared after Alert > Hold post | yes |
+| `out_of_range` | `EVENT_CLEARED` | Group event farther than `R_alarm`; no state change | yes |
+| `engaged` | `EVENT_CLEARED` | Group event while the NPC is engaged with a valid target (priority 4 rule); no state change | not yet |
+| `enemy_in_sight` | `EVENT_CLEARED` | NOISE while the NPC has sight of an enemy; no state change | not yet |
+| `test_U` | `EVENT_CLEARED` | Test key U (from T18, section 3.1) | yes |
+
+A state clears its event only after its state change, so `EVENT_CLEARED` follows the `STATE_CHANGE` row. Events the states do not handle yet (for example ENEMY_SEEN, HIT) stay active and get one `NOTE` row with detail `unhandled_in_T19` (no `reason=` key; seen in `DEV_Full_seed0_20261129-152048.csv`). T20 and T27 will replace this.
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
 
 | Scenario | Rows it relies on |
 |---|---|
-| SC1 Detection and loss | `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
+| SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
 | SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33 |
