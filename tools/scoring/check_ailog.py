@@ -26,6 +26,18 @@ SIGHT_GAINED / SIGHT_LOST are counted per NPC for any target (T16 keeps one
 HasSight flag per NPC; per-target sight comes with T35).
 --tol (seconds) allows a row to come slightly early; the default only covers
 the rounding of time_s in the file.
+
+Damage and death checks (T24), per npc_id (rows written by BPC_Health; the
+npc_id is the damaged actor, e.g. "Player", target_id the damage causer):
+- DAMAGE detail has numeric amount, health and max; health equals the
+  previous DAMAGE row's health (max for the first) minus amount, clamped at 0
+  (0.01 tolerance for rounding in the file);
+- DEATH comes at most once, after a DAMAGE row with health 0 (a different
+  time_s from that DAMAGE row is a warning);
+- no DAMAGE row after DEATH; a PERCEPTION row after DEATH is a warning;
+- an NPC with a STATE_INIT: its next state row after DEATH is STATE_CHANGE
+  > Dead at the same time_s, no state row follows that, and an NPC that died
+  without ever reaching Dead is an error at the end of the file.
 """
 import argparse
 import csv
@@ -39,7 +51,7 @@ REQUIRED = ["time_s", "seq", "run_id", "scenario", "version", "seed", "record",
 RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "EVENT_POSTED", "EVENT_ACCEPTED", "EVENT_QUEUED", "EVENT_EXPIRED",
            "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION", "EVENT_CLEARED",
-           "STATE_INIT"}
+           "STATE_INIT", "DAMAGE", "DEATH"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
 
 
@@ -75,10 +87,18 @@ def param(params, npc, key):
         return None
 
 
+def num(d, key):
+    """Float value of key in a parsed detail dict, or None if missing/not a number."""
+    try:
+        return float(d[key])
+    except (KeyError, ValueError):
+        return None
+
+
 def check(path, events, states, allowed, tol=0.001):
     errors, warnings = [], []
     counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
-              "lose_checked": 0, "search_checked": 0}
+              "lose_checked": 0, "search_checked": 0, "DAMAGE": 0, "DEATH": 0}
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         missing = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
@@ -99,6 +119,9 @@ def check(path, events, states, allowed, tol=0.001):
     params = {}  # npc_id -> PARAMS detail as a dict (T20 timing checks)
     lost_at = {}  # npc_id -> time_s of last SIGHT_LOST, None after SIGHT_GAINED
     search_at = {}  # npc_id -> time_s the NPC entered Search
+    health = {}  # npc_id -> (health, time_s, line) of its last DAMAGE row (T24)
+    died = {}  # npc_id -> (time_s, line) of its DEATH row
+    dead_state = {}  # npc_id -> line of its STATE_CHANGE > Dead, None while expected
     for i, r in enumerate(rows, start=2):  # line 1 is the header
         where = f"line {i}"
         if len(r) != len(REQUIRED) or None in r:
@@ -140,6 +163,55 @@ def check(path, events, states, allowed, tol=0.001):
                 lost_at[npc] = None
         if rec in counts:
             counts[rec] += 1
+
+        # Damage and death checks (T24)
+        if rec == "PERCEPTION" and npc in died:
+            warnings.append(f"{where}: PERCEPTION for {npc} after its DEATH (line {died[npc][1]})")
+        elif rec == "DAMAGE":
+            amount, hp, hp_max = num(detail, "amount"), num(detail, "health"), num(detail, "max")
+            if not npc:
+                errors.append(f"{where}: DAMAGE without npc_id")
+            elif None in (amount, hp, hp_max):
+                errors.append(f"{where}: DAMAGE for {npc} needs numeric amount, health and max "
+                              f"in detail, got {r['detail']!r}")
+            else:
+                if npc in died:
+                    errors.append(f"{where}: DAMAGE for {npc} after its DEATH (line {died[npc][1]})")
+                before = health[npc][0] if npc in health else hp_max
+                expected = max(before - amount, 0.0)
+                if abs(hp - expected) > 0.01:
+                    errors.append(f"{where}: {npc} health {hp:g} after DAMAGE, expected {expected:g} "
+                                  f"({before:g} - {amount:g}, clamped at 0)")
+                health[npc] = (hp, t, i)
+        elif rec == "DEATH":
+            if not npc:
+                errors.append(f"{where}: DEATH without npc_id")
+            elif npc in died:
+                errors.append(f"{where}: second DEATH for {npc} (first at line {died[npc][1]})")
+            else:
+                last = health.get(npc)
+                if last is None:
+                    errors.append(f"{where}: DEATH for {npc} without a DAMAGE row before it")
+                elif last[0] > 0.01:
+                    errors.append(f"{where}: DEATH for {npc}, but its last DAMAGE row (line {last[2]}) "
+                                  f"has health {last[0]:g}, not 0")
+                elif abs(t - last[1]) > tol:
+                    warnings.append(f"{where}: DEATH for {npc} at time_s {t}, not the same time_s as "
+                                    f"its health 0 DAMAGE row (line {last[2]}, time_s {last[1]})")
+                died[npc] = (t, i)
+                if npc in current:
+                    dead_state[npc] = None
+        elif rec in ("STATE_CHANGE", "ILLEGAL_TRANSITION") and npc in dead_state:
+            if dead_state[npc] is not None:
+                errors.append(f"{where}: {npc} state row after Dead (npc died at line {died[npc][1]})")
+            elif rec == "STATE_CHANGE" and to == "Dead" and abs(t - died[npc][0]) <= tol:
+                dead_state[npc] = i
+            else:
+                errors.append(f"{where}: {npc} after DEATH, expected STATE_CHANGE > Dead "
+                              f"at time_s {died[npc][0]}")
+                if rec == "STATE_CHANGE" and to == "Dead":
+                    dead_state[npc] = i  # reported once; later rows count as "after Dead"
+
         if rec == "STATE_INIT":
             if not npc or not to or frm:
                 errors.append(f"{where}: STATE_INIT needs npc_id and to_state, and no from_state")
@@ -190,6 +262,10 @@ def check(path, events, states, allowed, tol=0.001):
                     search_at[npc] = t
             elif (frm, to) in allowed:
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
+    for npc, line in dead_state.items():
+        if line is None:
+            errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
+                          f"STATE_CHANGE > Dead")
     return errors, warnings, len(rows), counts
 
 
@@ -212,7 +288,8 @@ def main():
         failed += bool(errors)
         lines.append(f"{path}: {status}, {n} rows, {counts['STATE_INIT']} STATE_INIT, "
                      f"{counts['STATE_CHANGE']} STATE_CHANGE, {counts['ILLEGAL_TRANSITION']} ILLEGAL_TRANSITION, "
-                     f"{counts['lose_checked']} T_lose checks, {counts['search_checked']} T_search checks")
+                     f"{counts['lose_checked']} T_lose checks, {counts['search_checked']} T_search checks, "
+                     f"{counts['DAMAGE']} DAMAGE, {counts['DEATH']} DEATH")
         lines += [f"  ERROR {e}" for e in errors[:50]]
         lines += [f"  WARNING {w}" for w in warnings]
     text = "\n".join(lines)

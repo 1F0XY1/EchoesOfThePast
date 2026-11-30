@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-11-30: weapon trace, damage and death (T24): records `DAMAGE` and `DEATH` added (written by `BPC_Health`, also by the test dummy); reason codes for death added (section 3.2); damage and death checks of `check_ailog.py` described (section 3.3); SC4 relies on `DEATH` and `STATE_CHANGE` > Dead.
 - 2026-11-29: defender states part 1 (T19): record `STATE_INIT` added; state rows and reason codes described from the DEV logs of 29 Nov 2026 (section 3.2); SC1 relies on `STATE_INIT`; note on the arbiter's `IsPending` check (section 3.1). `RUN_END` reason text matches the logs (`End Play in Editor`).
 - 2026-11-26: event arbiter v1 (T18): record `EVENT_CLEARED` added; arbiter rows and detail keys described from the DEV logs of 26 Nov 2026 (section 3.1).
 - 2026-11-23: schema 1 drafted (T21).
@@ -61,6 +62,10 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `STATE_CHANGE` | `SetAIState` (T19) | npc_id, role, event and priority (the active event, if any), from_state, to_state, detail: `reason=<code>` (section 3.2) |
 | `ILLEGAL_TRANSITION` | `SetAIState` (T19): the pair is not in `DT_AllowedTransitions`; state, timer and Blackboard stay unchanged | npc_id, role, event (the active event, if any), from_state, to_state, detail: `reason=<code>` (section 3.2) |
 | `STATE_INIT` | `InitAIState` (T19), once per NPC on possess: the spawn state | npc_id, role, to_state, detail: `reason=init_patrol` or `reason=init_post`. from_state is empty (the spawn state has no "from"). Allies write it too: the DEV logs of 29 Nov 2026 have 4 rows per file (D01, D02, D03, A01) |
+| `DAMAGE` | `BPC_Health.ReceiveDamage` (T24), once per damage taken | npc_id = the damaged actor (`Player` for the player), role = its `E_AIRole` (empty for the player), target_id = the damage causer, detail: `amount=...;health=...;max=...` (`health` after the damage, clamped at 0) |
+| `DEATH` | `BPC_Health.ReceiveDamage` (T24), when health reaches 0 | Same columns as `DAMAGE`, detail: `reason=health_zero` |
+
+The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
 
 Later tasks add records (for example token, recovery, watchdog and stuck records in T28, T33, T34, T35). New enumerators go at the **end** of `E_LogRecord`, and each gets a row in this table and in `RECORDS` in `check_ailog.py`.
 
@@ -106,8 +111,33 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `engaged` | `EVENT_CLEARED` | Group event while the NPC is engaged with a valid target (priority 4 rule); no state change | not yet |
 | `enemy_in_sight` | `EVENT_CLEARED` | NOISE while the NPC has sight of an enemy; no state change | not yet |
 | `test_U` | `EVENT_CLEARED` | Test key U (from T18, section 3.1) | yes |
+| `health_zero;by=<id>` | `STATE_CHANGE` | Any state > Dead when health reaches 0 (T24). `by` is the `GetNPCId` of the damage causer | not yet |
+| `dead` | `EVENT_CLEARED` | `ResetArbiter` on death (T24): detail `reset;reason=dead;dropped=n` | not yet |
+| `health_zero` | `DEATH` | Health reached 0 (T24) | not yet |
+
+`ALLY_DIED` posting on death (to living NPCs of the same faction, filtered by `R_alarm` on arrival) is **pending** (open question 7 in the T24 plan): nothing in the repo shows it was adopted, so no `EVENT_POSTED` free text (such as `ally_died`) is documented for it yet.
 
 A state clears its event only after its state change, so `EVENT_CLEARED` follows the `STATE_CHANGE` row. Events the states do not handle yet (for example ENEMY_SEEN, HIT) stay active and get one `NOTE` row with detail `unhandled_in_T19` (no `reason=` key; seen in `DEV_Full_seed0_20261129-152048.csv`). T20 and T27 will replace this.
+
+### 3.3 Damage and death checks in `check_ailog.py` (T24)
+
+As implemented in `tools/scoring/check_ailog.py`. Checked per `npc_id`. "Same time_s" means within `--tol` (default 0.001 s).
+
+| Rule | Result if broken |
+|---|---|
+| `DAMAGE` and `DEATH` have an npc_id | error |
+| `DAMAGE` detail has numeric `amount`, `health` and `max` | error |
+| `health` = previous `DAMAGE` row's `health` for this npc_id (or `max` for its first `DAMAGE` row) minus `amount`, clamped at 0; tolerance 0.01 | error |
+| No `DAMAGE` row after the npc_id's `DEATH` | error |
+| At most one `DEATH` per npc_id (a damaged NPC need not die) | error |
+| `DEATH` has a `DAMAGE` row for this npc_id before it, and the last one has `health` 0 (0.01 tolerance) | error |
+| `DEATH` at the same time_s as that last `DAMAGE` row | warning |
+| `PERCEPTION` row for the npc_id after its `DEATH` | warning |
+| NPC with a `STATE_INIT` before its `DEATH`: its next state row (`STATE_CHANGE` or `ILLEGAL_TRANSITION`) is `STATE_CHANGE` > Dead at the same time_s as `DEATH` | error |
+| No state row after that `STATE_CHANGE` > Dead | error |
+| NPC with a `STATE_INIT` that has a `DEATH` but never gets `STATE_CHANGE` > Dead after it | error (at end of file) |
+
+Order matters: `STATE_CHANGE` > Dead must come after the `DEATH` row (higher `seq`). The `STATE_CHANGE` > Dead row also goes through the T19 checks (the pair must be a row of `DT_AllowedTransitions`). Actors without `STATE_INIT` (the player, the test dummy) get only the `DAMAGE` and `DEATH` checks. The script does not check `role`, `target_id` or the `reason` value on `DAMAGE` and `DEATH` rows, apart from the general check that a non-empty role is a known `E_AIRole` name.
 
 ## 4. What the scoring needs from the log (for T40)
 
@@ -118,6 +148,6 @@ Not results; only which rows each scenario's success condition will read.
 | SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
-| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33 |
+| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `DEATH` and `STATE_CHANGE` > Dead (invalid targets, T24) |
 | SC5 Group coordination | token records from T28 |
 | All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |

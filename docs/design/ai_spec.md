@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-11-30: weapon trace, damage and death (T24).
 - 2026-11-29: defender states part 1 and transition guard (T19). Investigate can now return to Hold post (new row `Investigate_HoldPost`); `T_investigate` meaning updated to match. `R_alarm` for ALARM is to be confirmed.
 - 2026-11-26: event arbiter v1 (T18).
 - 2026-11-25: AI event log format (T21), see docs/eval/ai_log_format.md.
@@ -58,6 +59,12 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - The priority 4 rule "change state only if the NPC is not engaged with a valid target" is checked in the state logic, not in the arbiter.
   - A state clears its event only after it has changed state. Events the states do not handle yet stay active and are logged once as a `NOTE`.
   - The arbiter's `PostEvent` decides "accepted" with an `IsPending` check, so an event accepted and cleared in the same evaluation is not also logged as queued.
+- **Implemented in T24 (weapon trace, damage and death):**
+  - Damage goes through the engine's **Apply Damage** / **Event AnyDamage** into `BPC_Health` (`ReceiveDamage`), which logs `DAMAGE` and, at zero health, `DEATH` (see `docs/eval/ai_log_format.md`).
+  - `BPC_MeleeTrace` runs a sphere trace that follows a bone or socket of the weapon while the `ANS_WeaponTrace` notify state is active. Each actor is hit at most once per swing, and only enemies (`IsEnemy`) are damaged.
+  - Dead in T24: `SetAIState(Dead)`, stop movement and the behavior tree, reset the arbiter (`EVENT_CLEARED` with `reset;reason=dead`), and no more perception.
+  - `HIT` is not posted yet; that comes in T27.
+  - Posting `ALLY_DIED` on death to living NPCs of the same faction (filtered by `R_alarm` when it arrives) is **pending** (open question 7 in the T24 plan).
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.
   2. Blend out the montage.
