@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-01: attack tokens with leases (T28), section 3 "Implemented in T28".
 - 2026-12-01: NPC attack, hits, stagger and death through the arbiter (T27). Extra parameters `AttackCooldown` and `StaggerTime` (section 4). Missing T20 notes added (section 3) and `R_search` listed (section 4).
 - 2026-11-30: weapon trace, damage and death (T24).
 - 2026-11-29: defender states part 1 and transition guard (T19). Investigate can now return to Hold post (new row `Investigate_HoldPost`); `T_investigate` meaning updated to match. `R_alarm` for ALARM is to be confirmed.
@@ -80,6 +81,16 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - **DIED through the arbiter:** on death `BPC_Health.OnDeath` posts DIED (priority 1, always wins); its handler calls `HandleDeath`. If the arbiter refused DIED, `HandleDeath` is called directly (death never waits). A lethal hit posts only DIED. `HandleDeath` also stops the stagger and melee-check timers, clears the stagger flag and focus. The dead body's capsule (from the death montage) and its ragdoll mesh ignore pawns.
   - The NPCs have no `AIPerceptionStimuliSource` component; they are sight sources through the engine's automatic pawn registration, so a dead NPC is not unregistered. This is a T35 question.
   - Hit reaction animation: a generic stand-in from the template's Rifle set [F].
+- **Implemented in T28 (attack tokens with leases):**
+  - **Tokens per target:** every possible target (the player, and `BP_NPCBase` with its children) has a `BPC_AttackTokens` component. Its number of tokens is `MaxAttackers` from the `DT_AIParams` row named by the component's `ParamsRole` (default `Defender` for every target for now; the player has no row of its own). An NPC enters Attack only with a token on its target.
+  - **Where the decision is made:** still at `AttackRange` through ENEMY_IN_MELEE (T27), not at `EngageRadius` as in section 1. Moving the decision out to `EngageRadius` is T29.
+  - **First come, first served:** a refused NPC joins the target's queue. A free token goes only to the first NPCs in the queue ("ahead < free"), so an NPC that just released cannot win the token back ahead of one that has been waiting.
+  - **Leases:** each token has a lease of `T_lease`. Leases are checked when anyone asks for a token on that target; a lease older than `T_lease`, or a holder that is invalid or dead, is taken back (`TOKEN_EXPIRED`).
+  - **Queue timeout:** a waiting NPC that has not asked again for `T_lease` seconds loses its place silently (reuses `T_lease`, no new parameter).
+  - **Release:** on the end of a swing and on an interrupted swing (`OnAttackDone`, before Attack > WaitCircle), on the holder's death (`HandleDeath`), and for all holders when the target dies (the queue is emptied too). An NPC that leaves WaitCircle for Chase, or dies, also leaves the queue.
+  - **`UseLeases` switch** on the component (default on). Off: no lease expiry, no dead-holder pruning and no release on the holder's death (release at the end of a swing still works). For the naive version (T36), which decides finally.
+  - **Waiting until T29:** NPCs without a token stand in WaitCircle facing the target at melee distance and ask again every 0.1 s (the T27 melee check); only the first refusal is logged. No `TokenRetry` parameter. Circling and keeping a distance are T29.
+  - A token that expires while its holder is still swinging only gives a check-script warning in T28; stopping the swing belongs to T33/T34.
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.
   2. Blend out the montage.

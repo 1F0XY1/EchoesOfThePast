@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-01: attack tokens (T28): records `TOKEN_GRANTED`, `TOKEN_DENIED`, `TOKEN_RELEASED`, `TOKEN_EXPIRED` added (section 3); token detail keys (3.1); token reason codes, `token_granted;target=` replaces `cooldown_done;target=` and `enemy_in_melee;target=` (3.2); proposed token checks (3.5, not yet in `check_ailog.py`); SC4 and SC5 name the TOKEN records (section 4).
 - 2026-12-01: attack, hits, stagger and death through the arbiter (T27): reason codes for T20 and T27 added to section 3.2 (checked against the DEV logs of 29 Nov to 1 Dec 2026); `EVENT_POSTED` details `amount=`, `from_damage`, `health_zero` added to section 3.1; T27 checks of `check_ailog.py` described (section 3.4); SC4 relies on HIT/STAGGERED rows and `Attack > WaitCircle` `attack_interrupted`.
 - 2026-11-30: weapon trace, damage and death (T24): records `DAMAGE` and `DEATH` added (written by `BPC_Health`, also by the test dummy); reason codes for death added (section 3.2); damage and death checks of `check_ailog.py` described (section 3.3); SC4 relies on `DEATH` and `STATE_CHANGE` > Dead.
 - 2026-11-29: defender states part 1 (T19): record `STATE_INIT` added; state rows and reason codes described from the DEV logs of 29 Nov 2026 (section 3.2); SC1 relies on `STATE_INIT`; note on the arbiter's `IsPending` check (section 3.1). `RUN_END` reason text matches the logs (`End Play in Editor`).
@@ -65,6 +66,10 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `STATE_INIT` | `InitAIState` (T19), once per NPC on possess: the spawn state | npc_id, role, to_state, detail: `reason=init_patrol` or `reason=init_post`. from_state is empty (the spawn state has no "from"). Allies write it too: the DEV logs of 29 Nov 2026 have 4 rows per file (D01, D02, D03, A01) |
 | `DAMAGE` | `BPC_Health.ReceiveDamage` (T24), once per damage taken | npc_id = the damaged actor (`Player` for the player), role = its `E_AIRole` (empty for the player), target_id = the damage causer, detail: `amount=...;health=...;max=...` (`health` after the damage, clamped at 0) |
 | `DEATH` | `BPC_Health.ReceiveDamage` (T24), when health reaches 0 | Same columns as `DAMAGE`, detail: `reason=health_zero` |
+| `TOKEN_GRANTED` | `BPC_AttackTokens.RequestToken` on the target (T28) | npc_id, role = the requester, target_id = the target (owner of the component), event empty, detail: `waited=<s>;lease=<s>;holders=n;max=n;leases=on\|off` |
+| `TOKEN_DENIED` | `BPC_AttackTokens.RequestToken` (T28), only the first refusal of a waiting period (the NPC joins the queue) | npc_id, role = the requester, target_id = the target, detail: `ahead=n;holders=n;max=n;leases=on\|off` |
+| `TOKEN_RELEASED` | `BPC_AttackTokens.ReleaseToken` (T28): end of a swing, interruption, the holder's death, or the target's death | npc_id, role = the holder, target_id = the target, detail: `reason=<code>;held=<s>;holders=n;max=n;leases=on\|off` |
+| `TOKEN_EXPIRED` | `BPC_AttackTokens.PruneLeases` (T28), run at every request: a lease older than `T_lease`, or a holder that is gone | npc_id, role = the holder (empty if the actor was destroyed), target_id = the target, detail: `reason=lease\|holder_dead;age=<s>;holders=n;max=n;leases=on\|off` |
 
 The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
 
@@ -89,6 +94,15 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `dropped` | `EVENT_CLEARED` (reset) | Number of queued events dropped by the reset |
 | `tag` | `EVENT_POSTED`, `PERCEPTION` | Noise tag of a hearing stimulus, for example `tag=Noise` |
 | `amount` | `EVENT_POSTED` HIT, STAGGERED (T27) | Damage of the non-lethal hit that posted the event, for example `amount=25.0` |
+| `holders` | all `TOKEN_*` (T28) | Number of tokens out on this target **after** the row's change |
+| `max` | all `TOKEN_*`, `NOTE` `tokens_ready` (T28) | Tokens per target (`MaxAttackers` of the `DT_AIParams` row the target's component reads, `ParamsRole`, default `Defender`) |
+| `leases` | all `TOKEN_*`, `NOTE` `tokens_ready` (T28) | `on` or `off`: the component's `UseLeases` switch (off = no lease expiry, no dead-holder pruning, no release on the holder's death; for the naive version, T36) |
+| `lease` | `TOKEN_GRANTED`, `NOTE` `tokens_ready` (T28) | `T_lease` in seconds used by this target |
+| `waited` | `TOKEN_GRANTED` (T28) | Seconds the NPC waited in the queue; `0.0` if it got the token on its first request |
+| `ahead` | `TOKEN_DENIED` (T28) | The NPC's place in the queue when it joined it (number of NPCs waiting ahead of it) |
+| `held` | `TOKEN_RELEASED` (T28) | Seconds the token was held |
+| `age` | `TOKEN_EXPIRED` (T28) | Seconds since the grant. Leases are checked only when someone requests a token on that target, so `age` can be above `T_lease` |
+| `reason` | `TOKEN_RELEASED`, `TOKEN_EXPIRED` (T28) | See section 3.2 |
 
 Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
 
@@ -127,7 +141,18 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `enemy_in_melee;target=<id>` | `STATE_CHANGE` | Chase > Attack on ENEMY_IN_MELEE (T27) | yes |
 | `attack_done` | `STATE_CHANGE` | Attack > WaitCircle after a finished swing (T27) | yes |
 | `attack_interrupted` | `STATE_CHANGE` | Attack > WaitCircle when the swing montage was interrupted, for example by a hit (event column STAGGERED) (T27) | yes |
-| `cooldown_done;target=<id>` | `STATE_CHANGE` | WaitCircle > Attack after `AttackCooldown`, target still in `AttackRange` (T27) | yes |
+| `cooldown_done;target=<id>` | `STATE_CHANGE` | WaitCircle > Attack after `AttackCooldown`, target still in `AttackRange` (T27). **Replaced by `token_granted;target=<id>` in T28**; only in logs before 1 Dec 2026 T28 | yes (before T28) |
+| `token_granted;target=<id>` | `STATE_CHANGE` | Chase > Attack or WaitCircle > Attack right after a `TOKEN_GRANTED` (T28; replaces `enemy_in_melee;target=` and `cooldown_done;target=`) | yes |
+| `no_token;target=<id>` | `STATE_CHANGE` | Chase > WaitCircle: in `AttackRange` but the token was refused; the NPC waits in the queue (T28) | not yet |
+| `waiting_token` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared after Chase > WaitCircle `no_token` (T28) | not yet |
+| `state_refused` | `TOKEN_RELEASED` | Token released because `SetAIState` refused the change to Attack (T28) | not yet |
+| `attack_done`, `attack_interrupted` | `TOKEN_RELEASED` | Token released in `OnAttackDone`, just before Attack > WaitCircle (T28) | `attack_done` yes |
+| `dead` | `TOKEN_RELEASED` | The holder died (`HandleDeath` > `HolderDied`), only with `leases=on` (T28) | not yet |
+| `target_dead` | `TOKEN_RELEASED` | The target died: its component releases every token and empties the queue (T28) | yes |
+| `lease` | `TOKEN_EXPIRED` | The holder kept the token longer than `T_lease` (T28) | yes |
+| `holder_dead` | `TOKEN_EXPIRED` | The holder is invalid or dead at the next request; backup for a holder that did not go through `HandleDeath` (T28) | not yet |
+| `tokens_ready;lease=<s>;holders=0;max=n;leases=on\|off` | `NOTE` | `BPC_AttackTokens` Begin Play, one row per actor with the component (T28) | yes |
+| `test_Z;leases=on\|off` | `NOTE` | Test key Z in `Lvl_Core_Test`: toggles `UseLeases` on the player's component (T28) | not yet |
 | `target_left_range` | `STATE_CHANGE` | WaitCircle > Chase when the target is out of `AttackRange` (T27). Also logged after the target died, until T35 handles invalid targets | yes |
 | `attacked;by=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate, Alert or Search > Chase on ATTACKED (T27) | yes |
 | `attack_started` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared after Chase > Attack (T27) | yes |
@@ -179,6 +204,26 @@ As implemented in `tools/scoring/check_ailog.py`. `AttackCooldown` and `StaggerT
 
 The T27 plan's warning "DAMAGE for Player after the player's DEATH" is covered, more strictly, by the T24 error "No `DAMAGE` row after DEATH" (section 3.3).
 
+### 3.5 Attack-token checks for `check_ailog.py` (T28) — proposed, not yet in the script
+
+These rules are written and tested against the DEV logs of 1 Dec 2026, but `tools/scoring/check_ailog.py` itself has **not** been updated yet (the proposed version is `check_ailog_T28_proposed.py` in the project library, t28/). Until it is, the script reports every `TOKEN_*` row as "unknown record". `max` and `lease` are read from the rows' own detail, never typed in the script. The rules apply only to files with at least one `TOKEN_*` row, so logs from before T28 still pass.
+
+| Rule | Result if broken |
+|---|---|
+| `TOKEN_*` rows have a target_id; detail has numeric `holders` and `max`, and `leases=on\|off` | error |
+| npc_id empty only on `TOKEN_EXPIRED` `reason=holder_dead` | error |
+| Holder count per target, rebuilt from GRANTED (+1) and RELEASED/EXPIRED (−1): never above `max`, always equal to the row's `holders` | error |
+| No GRANTED to an NPC that already holds on that target; no RELEASED/EXPIRED for an NPC that does not hold | error |
+| Every `STATE_CHANGE` > Attack: the NPC holds a token at that row | error |
+| An NPC still in Attack after its token was taken away (`lease`, `target_dead`) | warning (stuck swing; T33/T34) |
+| Every Attack > WaitCircle comes right after (same time_s) a `TOKEN_RELEASED` for that NPC with `attack_done` or `attack_interrupted`, unless its token was already taken away during the swing | error |
+| With `leases=on`: an NPC's `DEATH` while holding a token is followed at the same time_s by `TOKEN_RELEASED` `reason=dead` | error |
+| No `TOKEN_*` row for an NPC after its `DEATH` (except that release); no `TOKEN_GRANTED` for a target after the target's `DEATH` | error |
+| Stale tokens (SC4 "0 stale tokens"): with `leases=on`, a `TOKEN_DENIED` on a target while one of its leases is older than `lease` (+ `--tol`) | error |
+| Fairness: the largest `waited` per file, and NPCs denied but never granted afterwards | INFO only (`FairnessLimit` is not set until T40) |
+
+The T27 cooldown check also changes: a WaitCircle > Attack of an NPC that entered WaitCircle from Chase (`no_token`) and never attacked before has no Attack > WaitCircle to measure from, so it is skipped instead of being an error.
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
@@ -189,5 +234,5 @@ Not results; only which rows each scenario's success condition will read.
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
 | SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27) |
-| SC5 Group coordination | token records from T28 |
+| SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED` |
 | All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |

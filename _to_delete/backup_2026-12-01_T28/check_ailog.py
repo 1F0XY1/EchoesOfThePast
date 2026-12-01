@@ -1,0 +1,398 @@
+"""Check one or more raw AI event logs (T21, state checks added in T19). Read-only.
+
+Usage (from the repo root):
+    python tools/scoring/check_ailog.py Saved/AILogs/<file>.csv [more files]
+
+Reads columns by header name, never by position. Checks names against the
+CSV tables the Data Tables are imported from (docs/design/Tables/), so a
+renamed enum value shows up as an error. Never changes the log. Prints a
+report; with --report FILE it also writes the report to a NEW file and
+refuses to overwrite an existing one.
+
+State checks (T19, FR2), per NPC:
+- STATE_INIT has to_state and no from_state; at most one per NPC.
+- every STATE_CHANGE pair From_To is a row of DT_AllowedTransitions;
+- every STATE_CHANGE starts where the NPC's previous state row ended;
+- an ILLEGAL_TRANSITION pair is NOT a row of DT_AllowedTransitions
+  (otherwise the guard refused a legal change).
+
+Timing checks (T20, FR2, scenario 1), per NPC. T_lose and T_search are read
+from that NPC's PARAMS row (key=value pairs in detail), never typed here:
+- each Chase > Search STATE_CHANGE comes at least T_lose after the NPC's last
+  PERCEPTION SIGHT_LOST, with no SIGHT_GAINED between them. Exception (T27
+  step 15c): an NPC that entered Chase with reason attacked;... and has not
+  seen anyone since starts its T_lose timer on entering Chase, so for it the
+  time is measured from that STATE_CHANGE (or the later SIGHT_LOST);
+- each Search > Patrol or Search > HoldPost STATE_CHANGE with reason
+  search_timeout comes at least T_search after the NPC entered Search.
+SIGHT_GAINED / SIGHT_LOST are counted per NPC for any target (T16 keeps one
+HasSight flag per NPC; per-target sight comes with T35).
+--tol (seconds) allows a row to come slightly early; the default only covers
+the rounding of time_s in the file.
+
+Damage and death checks (T24), per npc_id (rows written by BPC_Health; the
+npc_id is the damaged actor, e.g. "Player", target_id the damage causer):
+- DAMAGE detail has numeric amount, health and max; health equals the
+  previous DAMAGE row's health (max for the first) minus amount, clamped at 0
+  (0.01 tolerance for rounding in the file);
+- DEATH comes at most once, after a DAMAGE row with health 0 (a different
+  time_s from that DAMAGE row is a warning);
+- no DAMAGE row after DEATH; a PERCEPTION row after DEATH is a warning;
+- an NPC with a STATE_INIT: its next state row after DEATH is STATE_CHANGE
+  > Dead at the same time_s, no state row follows that, and an NPC that died
+  without ever reaching Dead is an error at the end of the file.
+
+Attack, hit and death checks (T27), per NPC. AttackCooldown and StaggerTime
+are read from that NPC's PARAMS row, never typed here:
+- a STATE_CHANGE > Attack never has event HIT or STAGGERED, and comes at
+  least StaggerTime after the NPC's last EVENT_ACCEPTED HIT or STAGGERED;
+- each WaitCircle > Attack comes at least AttackCooldown after the NPC's last
+  Attack > WaitCircle;
+- dead NPCs never attack: no DAMAGE row whose target_id (the causer) is an
+  NPC that already has a DEATH row;
+- no EVENT_POSTED HIT, STAGGERED or ATTACKED for an NPC after its health 0
+  DAMAGE row (lethal hits post only DIED) or after its DEATH;
+- DIED through the arbiter: for an NPC with a STATE_INIT, DEATH is followed
+  at the same time_s by EVENT_POSTED DIED, and its STATE_CHANGE > Dead has
+  event DIED. This is an ERROR in a file that has at least one EVENT_POSTED
+  DIED row (the T27 death path is built) and only a WARNING in other files,
+  so logs from the T24 direct death path still pass.
+The T27 plan's "DAMAGE for Player after the player's DEATH" warning is
+already covered, more strictly, by the T24 error "DAMAGE after DEATH".
+"""
+import argparse
+import csv
+import os
+import sys
+
+REQUIRED = ["time_s", "seq", "run_id", "scenario", "version", "seed", "record",
+            "npc_id", "role", "event", "priority", "from_state", "to_state",
+            "target_id", "detail", "ai_ms", "fps"]
+# Values of E_LogRecord (T21). Add new ones here when a later task adds them.
+RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
+           "EVENT_POSTED", "EVENT_ACCEPTED", "EVENT_QUEUED", "EVENT_EXPIRED",
+           "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION", "EVENT_CLEARED",
+           "STATE_INIT", "DAMAGE", "DEATH"}
+ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
+
+
+def table_names(path, columns):
+    names = set()
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            for c in columns:
+                names.add(row[c].strip())
+    return names
+
+
+def table_pairs(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return {(row["From"].strip(), row["To"].strip()) for row in csv.DictReader(f)}
+
+
+def parse_detail(detail):
+    """'a=1;b=x' -> {'a': '1', 'b': 'x'}; a part without '=' maps to ''."""
+    out = {}
+    for part in detail.split(";"):
+        if part:
+            k, _, v = part.partition("=")
+            out[k.strip()] = v.strip()
+    return out
+
+
+def param(params, npc, key):
+    """Float value of key in npc's PARAMS row, or None if missing."""
+    try:
+        return float(params[npc][key])
+    except (KeyError, ValueError):
+        return None
+
+
+def num(d, key):
+    """Float value of key in a parsed detail dict, or None if missing/not a number."""
+    try:
+        return float(d[key])
+    except (KeyError, ValueError):
+        return None
+
+
+def check(path, events, states, allowed, tol=0.001):
+    errors, warnings = [], []
+    counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
+              "lose_checked": 0, "search_checked": 0, "DAMAGE": 0, "DEATH": 0,
+              "attack_checked": 0, "cooldown_checked": 0}
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        missing = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
+        if missing:
+            return [f"header is missing columns: {missing}"], [], 0, counts
+        rows = list(reader)
+    if not rows:
+        return ["no rows after the header"], [], 0, counts
+    if rows[0]["record"] != "RUN_START":
+        errors.append(f"first row is {rows[0]['record']!r}, not RUN_START")
+    if rows[-1]["record"] != "RUN_END":
+        warnings.append("last row is not RUN_END (run stopped early or crashed?)")
+    run_ids = {r["run_id"] for r in rows}
+    if len(run_ids) != 1:
+        errors.append(f"more than one run_id in the file: {sorted(run_ids)}")
+    prev_seq, prev_t = None, None
+    current = {}  # npc_id -> last state written by STATE_INIT or STATE_CHANGE
+    params = {}  # npc_id -> PARAMS detail as a dict (T20 timing checks)
+    lost_at = {}  # npc_id -> time_s of last SIGHT_LOST, None after SIGHT_GAINED
+    search_at = {}  # npc_id -> time_s the NPC entered Search
+    attacked_chase = {}  # npc_id -> time_s of > Chase with reason attacked;..., cleared by SIGHT_GAINED (T27)
+    health = {}  # npc_id -> (health, time_s, line) of its last DAMAGE row (T24)
+    died = {}  # npc_id -> (time_s, line) of its DEATH row
+    dead_state = {}  # npc_id -> line of its STATE_CHANGE > Dead, None while expected
+    hit_at = {}  # npc_id -> time_s of its last EVENT_ACCEPTED HIT/STAGGERED (T27)
+    wait_at = {}  # npc_id -> time_s of its last Attack > WaitCircle (T27)
+    zero_hp = {}  # npc_id -> line of its health 0 DAMAGE row (T27)
+    died_post = {}  # npc_id -> line of EVENT_POSTED DIED after its DEATH, None while expected
+    died_strict = any(r["record"] == "EVENT_POSTED" and r["event"] == "DIED" for r in rows)
+    died_issues = errors if died_strict else warnings
+    for i, r in enumerate(rows, start=2):  # line 1 is the header
+        where = f"line {i}"
+        if len(r) != len(REQUIRED) or None in r:
+            errors.append(f"{where}: wrong number of cells (a comma in detail?)")
+            continue
+        try:
+            seq = int(r["seq"])
+            t = float(r["time_s"])
+        except ValueError:
+            errors.append(f"{where}: seq or time_s is not a number")
+            continue
+        if prev_seq is not None and seq != prev_seq + 1:
+            errors.append(f"{where}: seq jumps from {prev_seq} to {seq}")
+        if prev_t is not None and t < prev_t:
+            errors.append(f"{where}: time_s goes backwards")
+        prev_seq, prev_t = seq, t
+        rec = r["record"]
+        if rec not in RECORDS:
+            errors.append(f"{where}: unknown record {rec!r}")
+        if r["event"] and r["event"] not in events:
+            errors.append(f"{where}: unknown event {r['event']!r}")
+        if r["event"] and not r["priority"]:
+            errors.append(f"{where}: event without priority")
+        for c in ("from_state", "to_state"):
+            if r[c] and r[c] not in states:
+                errors.append(f"{where}: unknown {c} {r[c]!r}")
+        if r["role"] and r["role"] not in ROLES:
+            errors.append(f"{where}: unknown role {r['role']!r}")
+
+        # State checks (T19)
+        npc, frm, to = r["npc_id"], r["from_state"], r["to_state"]
+        detail = parse_detail(r["detail"])
+        if rec == "PARAMS" and npc:
+            params[npc] = detail
+        elif rec == "PERCEPTION" and npc:
+            if "SIGHT_LOST" in detail:
+                lost_at[npc] = t
+            elif "SIGHT_GAINED" in detail:
+                lost_at[npc] = None
+                attacked_chase.pop(npc, None)
+        if rec in counts:
+            counts[rec] += 1
+
+        # Damage and death checks (T24)
+        if rec == "PERCEPTION" and npc in died:
+            warnings.append(f"{where}: PERCEPTION for {npc} after its DEATH (line {died[npc][1]})")
+        elif rec == "DAMAGE":
+            amount, hp, hp_max = num(detail, "amount"), num(detail, "health"), num(detail, "max")
+            if not npc:
+                errors.append(f"{where}: DAMAGE without npc_id")
+            elif None in (amount, hp, hp_max):
+                errors.append(f"{where}: DAMAGE for {npc} needs numeric amount, health and max "
+                              f"in detail, got {r['detail']!r}")
+            else:
+                if npc in died:
+                    errors.append(f"{where}: DAMAGE for {npc} after its DEATH (line {died[npc][1]})")
+                causer = r["target_id"]
+                if causer in died and causer in current:
+                    errors.append(f"{where}: DAMAGE caused by {causer} after its DEATH "
+                                  f"(line {died[causer][1]}): dead NPCs never attack")
+                if hp <= 0.01 and npc not in zero_hp:
+                    zero_hp[npc] = i
+                before = health[npc][0] if npc in health else hp_max
+                expected = max(before - amount, 0.0)
+                if abs(hp - expected) > 0.01:
+                    errors.append(f"{where}: {npc} health {hp:g} after DAMAGE, expected {expected:g} "
+                                  f"({before:g} - {amount:g}, clamped at 0)")
+                health[npc] = (hp, t, i)
+        elif rec == "DEATH":
+            if not npc:
+                errors.append(f"{where}: DEATH without npc_id")
+            elif npc in died:
+                errors.append(f"{where}: second DEATH for {npc} (first at line {died[npc][1]})")
+            else:
+                last = health.get(npc)
+                if last is None:
+                    errors.append(f"{where}: DEATH for {npc} without a DAMAGE row before it")
+                elif last[0] > 0.01:
+                    errors.append(f"{where}: DEATH for {npc}, but its last DAMAGE row (line {last[2]}) "
+                                  f"has health {last[0]:g}, not 0")
+                elif abs(t - last[1]) > tol:
+                    warnings.append(f"{where}: DEATH for {npc} at time_s {t}, not the same time_s as "
+                                    f"its health 0 DAMAGE row (line {last[2]}, time_s {last[1]})")
+                died[npc] = (t, i)
+                if npc in current:
+                    dead_state[npc] = None
+                    died_post[npc] = None
+        elif rec == "EVENT_POSTED" and r["event"] in ("HIT", "STAGGERED", "ATTACKED") and npc in zero_hp:
+            errors.append(f"{where}: EVENT_POSTED {r['event']} for {npc} after its health 0 DAMAGE "
+                          f"row (line {zero_hp[npc]}); a lethal hit posts only DIED")
+        elif rec == "EVENT_POSTED" and r["event"] == "DIED" and npc in died_post:
+            if died_post[npc] is None and abs(t - died[npc][0]) <= tol:
+                died_post[npc] = i
+            else:
+                errors.append(f"{where}: EVENT_POSTED DIED for {npc} not at the time_s of its DEATH "
+                              f"(line {died[npc][1]}) or posted twice")
+        elif rec == "EVENT_ACCEPTED" and r["event"] in ("HIT", "STAGGERED") and npc:
+            hit_at[npc] = t
+        elif rec in ("STATE_CHANGE", "ILLEGAL_TRANSITION") and npc in dead_state:
+            if dead_state[npc] is not None:
+                errors.append(f"{where}: {npc} state row after Dead (npc died at line {died[npc][1]})")
+            elif rec == "STATE_CHANGE" and to == "Dead" and abs(t - died[npc][0]) <= tol:
+                dead_state[npc] = i
+                if died_post.get(npc) is None:
+                    died_issues.append(f"{where}: {npc} > Dead without EVENT_POSTED DIED after its "
+                                       f"DEATH (line {died[npc][1]})")
+                if r["event"] != "DIED":
+                    died_issues.append(f"{where}: {npc} > Dead has event {r['event']!r}, not DIED")
+            else:
+                errors.append(f"{where}: {npc} after DEATH, expected STATE_CHANGE > Dead "
+                              f"at time_s {died[npc][0]}")
+                if rec == "STATE_CHANGE" and to == "Dead":
+                    dead_state[npc] = i  # reported once; later rows count as "after Dead"
+
+        if rec == "STATE_INIT":
+            if not npc or not to or frm:
+                errors.append(f"{where}: STATE_INIT needs npc_id and to_state, and no from_state")
+            elif npc in current:
+                errors.append(f"{where}: second STATE_INIT for {npc}")
+            else:
+                current[npc] = to
+        elif rec in ("STATE_CHANGE", "ILLEGAL_TRANSITION"):
+            if not (frm and to):
+                errors.append(f"{where}: {rec} without from_state/to_state")
+                continue
+            if not npc:
+                errors.append(f"{where}: {rec} without npc_id")
+                continue
+            if npc not in current:
+                warnings.append(f"{where}: {rec} for {npc} before its STATE_INIT")
+            elif frm != current[npc]:
+                errors.append(f"{where}: {npc} {rec} from {frm}, but its last state was {current[npc]}")
+            if rec == "STATE_CHANGE":
+                if (frm, to) not in allowed:
+                    errors.append(f"{where}: {npc} {frm} > {to} is not in DT_AllowedTransitions")
+                current[npc] = to
+                # Timing checks (T20)
+                if frm == "Chase" and to == "Search":
+                    counts["lose_checked"] += 1
+                    t_lose = param(params, npc, "T_lose")
+                    lost = lost_at.get(npc)
+                    unseen = attacked_chase.pop(npc, None)
+                    if unseen is not None and (lost is None or unseen > lost):
+                        lost = unseen  # T27 step 15c: attacked, never saw the attacker
+                    if t_lose is None:
+                        errors.append(f"{where}: {npc} Chase > Search, but no T_lose in its PARAMS row")
+                    elif lost is None:
+                        errors.append(f"{where}: {npc} Chase > Search without a SIGHT_LOST "
+                                      f"(after the last SIGHT_GAINED) before it")
+                    elif t - lost < t_lose - tol:
+                        errors.append(f"{where}: {npc} Chase > Search {t - lost:.3f} s after "
+                                      f"SIGHT_LOST, less than T_lose {t_lose}")
+                if frm == "Search" and to in ("Patrol", "HoldPost")                         and detail.get("reason") == "search_timeout":
+                    counts["search_checked"] += 1
+                    t_search = param(params, npc, "T_search")
+                    entered = search_at.get(npc)
+                    if t_search is None:
+                        errors.append(f"{where}: {npc} Search > {to}, but no T_search in its PARAMS row")
+                    elif entered is None:
+                        errors.append(f"{where}: {npc} Search > {to} search_timeout, but no Search entry seen")
+                    elif t - entered < t_search - tol:
+                        errors.append(f"{where}: {npc} Search > {to} search_timeout {t - entered:.3f} s "
+                                      f"after entering Search, less than T_search {t_search}")
+                if to == "Search":
+                    search_at[npc] = t
+                if to == "Chase" and detail.get("reason", "").startswith("attacked"):
+                    attacked_chase[npc] = t
+                elif to != "Chase":
+                    attacked_chase.pop(npc, None)
+                # Attack checks (T27)
+                if to == "Attack":
+                    counts["attack_checked"] += 1
+                    if r["event"] in ("HIT", "STAGGERED"):
+                        errors.append(f"{where}: {npc} {frm} > Attack with event {r['event']}")
+                    if npc in hit_at:
+                        stagger = param(params, npc, "StaggerTime")
+                        if stagger is None:
+                            errors.append(f"{where}: {npc} > Attack after a HIT/STAGGERED, but no "
+                                          f"StaggerTime in its PARAMS row")
+                        elif t - hit_at[npc] < stagger - tol:
+                            errors.append(f"{where}: {npc} > Attack {t - hit_at[npc]:.3f} s after its "
+                                          f"last accepted HIT/STAGGERED, less than StaggerTime {stagger}")
+                if frm == "WaitCircle" and to == "Attack":
+                    counts["cooldown_checked"] += 1
+                    cooldown = param(params, npc, "AttackCooldown")
+                    if cooldown is None:
+                        errors.append(f"{where}: {npc} WaitCircle > Attack, but no AttackCooldown "
+                                      f"in its PARAMS row")
+                    elif npc not in wait_at:
+                        errors.append(f"{where}: {npc} WaitCircle > Attack without an "
+                                      f"Attack > WaitCircle before it")
+                    elif t - wait_at[npc] < cooldown - tol:
+                        errors.append(f"{where}: {npc} WaitCircle > Attack {t - wait_at[npc]:.3f} s "
+                                      f"after Attack > WaitCircle, less than AttackCooldown {cooldown}")
+                if frm == "Attack" and to == "WaitCircle":
+                    wait_at[npc] = t
+            elif (frm, to) in allowed:
+                errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
+    for npc, line in dead_state.items():
+        if line is None:
+            errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
+                          f"STATE_CHANGE > Dead")
+    for npc, line in died_post.items():
+        if line is None and dead_state.get(npc) is None:
+            died_issues.append(f"end of file: {npc} died at line {died[npc][1]} but no "
+                               f"EVENT_POSTED DIED followed")
+    return errors, warnings, len(rows), counts
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("logs", nargs="+")
+    p.add_argument("--tables", default=os.path.join("docs", "design", "Tables"))
+    p.add_argument("--report", help="write the report to this NEW file")
+    p.add_argument("--tol", type=float, default=0.001,
+                   help="seconds a timed row may come early (T20 checks); default 0.001")
+    a = p.parse_args()
+    events = table_names(os.path.join(a.tables, "DT_EventPriority.csv"), ["---"])
+    trans = os.path.join(a.tables, "DT_AllowedTransitions.csv")
+    states = table_names(trans, ["From", "To"])
+    allowed = table_pairs(trans)
+    lines, failed = [], 0
+    for path in a.logs:
+        errors, warnings, n, counts = check(path, events, states, allowed, a.tol)
+        status = "OK" if not errors else "ERRORS"
+        failed += bool(errors)
+        lines.append(f"{path}: {status}, {n} rows, {counts['STATE_INIT']} STATE_INIT, "
+                     f"{counts['STATE_CHANGE']} STATE_CHANGE, {counts['ILLEGAL_TRANSITION']} ILLEGAL_TRANSITION, "
+                     f"{counts['lose_checked']} T_lose checks, {counts['search_checked']} T_search checks, "
+                     f"{counts['DAMAGE']} DAMAGE, {counts['DEATH']} DEATH, "
+                     f"{counts['attack_checked']} Attack checks, {counts['cooldown_checked']} cooldown checks")
+        lines += [f"  ERROR {e}" for e in errors[:50]]
+        lines += [f"  WARNING {w}" for w in warnings]
+    text = "\n".join(lines)
+    print(text)
+    if a.report:
+        if os.path.exists(a.report):
+            sys.exit(f"{a.report} exists; not overwriting it")
+        with open(a.report, "x", encoding="utf-8") as f:
+            f.write(text + "\n")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
