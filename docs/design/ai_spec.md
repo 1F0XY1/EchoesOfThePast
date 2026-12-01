@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-01: NPC attack, hits, stagger and death through the arbiter (T27). Extra parameters `AttackCooldown` and `StaggerTime` (section 4). Missing T20 notes added (section 3) and `R_search` listed (section 4).
 - 2026-11-30: weapon trace, damage and death (T24).
 - 2026-11-29: defender states part 1 and transition guard (T19). Investigate can now return to Hold post (new row `Investigate_HoldPost`); `T_investigate` meaning updated to match. `R_alarm` for ALARM is to be confirmed.
 - 2026-11-26: event arbiter v1 (T18).
@@ -65,6 +66,20 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - Dead in T24: `SetAIState(Dead)`, stop movement and the behavior tree, reset the arbiter (`EVENT_CLEARED` with `reset;reason=dead`), and no more perception.
   - `HIT` is not posted yet; that comes in T27.
   - Posting `ALLY_DIED` on death to living NPCs of the same faction (filtered by `R_alarm` when it arrives) is **pending** (open question 7 in the T24 plan).
+- **Implemented in T20 (Chase and Search):**
+  - ENEMY_SEEN moves Patrol, Hold post, Investigate and Alert to Chase (`enemy_seen;target=`), and Search back to Chase (`enemy_resighted;target=`). The target goes to the Blackboard key `TargetActor`.
+  - Chase becomes Search when the target has been out of sight for `T_lose` (`sight_lost`). The check runs 0.2 s after a SIGHT_LOST of the target (`CheckTargetSight`), so the change comes about `T_lose` + 0.2 s after the loss. If another enemy is in sight at that moment, ENEMY_SEEN is posted for it instead (`retarget`).
+  - Search visits random reachable points within `R_search` of the last known location and returns to the home state after `T_search` (`search_timeout`); the ENEMY_SEEN of the chase is then cleared (`search_done`).
+  - One `HasSight` flag per NPC; a sighting of a non-target while the target is still seen does not change the target. Per-target sight is T35.
+- **Implemented in T27 (attack, hits, stagger, death through the arbiter):**
+  - **Attack without tokens until T28:** an NPC in Chase attacks when the target is within `AttackRange`, alive, the NPC is not staggered and `AttackCooldown` has passed. A 0.1 s check posts ENEMY_IN_MELEE once when the target enters `AttackRange`. Chase walks up to melee distance (Move To radius 50, temporary until T29). With several defenders all of them attack at once until T28 adds tokens.
+  - **Cooldown in WaitCircle until T29:** after a swing (or an interrupted swing) the NPC goes Attack > WaitCircle, stands and faces the target, and goes back to Attack after `AttackCooldown` if the target is still in range, or to Chase if it has left. Circling comes with T29.
+  - **No attacks on a dead target:** `CanAttack` is false when the target's `BPC_Health` is dead. Full target validity and re-targeting stay with T35.
+  - **HIT vs STAGGERED:** one event per non-lethal hit: STAGGERED if the NPC was in Attack (the hit interrupts its swing), otherwise HIT. Both play the hit reaction, stop movement, and block attacks for `StaggerTime`; the event is cleared when the stagger ends.
+  - **ATTACKED queued behind the hit:** ATTACKED (priority 2) is posted after the HIT/STAGGERED (priority 1) and waits in the queue until the stagger ends (`T_stale` is longer than `StaggerTime`). An NPC that is not engaged then goes to Chase towards the attacker (`attacked;by=`); if it never sees the attacker, Chase becomes Search after `T_lose`. An engaged NPC clears it (`engaged`).
+  - **DIED through the arbiter:** on death `BPC_Health.OnDeath` posts DIED (priority 1, always wins); its handler calls `HandleDeath`. If the arbiter refused DIED, `HandleDeath` is called directly (death never waits). A lethal hit posts only DIED. `HandleDeath` also stops the stagger and melee-check timers, clears the stagger flag and focus. The dead body's capsule (from the death montage) and its ragdoll mesh ignore pawns.
+  - The NPCs have no `AIPerceptionStimuliSource` component; they are sight sources through the engine's automatic pawn registration, so a dead NPC is not unregistered. This is a T35 question.
+  - Hit reaction animation: a generic stand-in from the template's Rifle set [F].
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.
   2. Blend out the montage.
@@ -99,6 +114,9 @@ Start values from issue #99, not results; tuned in T42, frozen in T76. They are 
 | Reaction limit (`ReactionLimit`) | Maximum time from first sight to Chase (scenario 1) | set in T40 | set in T76 |
 | Fairness limit (`FairnessLimit`) | Maximum time a waiting NPC waits for a token (scenario 5) | set in T40 | set in T76 |
 | Max simultaneous attackers (`MaxAttackers`) | Number of attack tokens per target | 2 | set in T76 |
+| `R_search` | Radius around the last known location in which Search picks points (T20). Not in the proposal's parameter list | 600.0 cm | set in T76 |
+| `AttackCooldown` | Minimum time between two attacks of one NPC (T27). Not in the proposal's parameter list | 1.2 s | set in T76 |
+| `StaggerTime` | Time an NPC is staggered by a non-lethal hit, with no attacks (T27). Not in the proposal's parameter list | 0.4 s | set in T76 |
 
 ### Perception values
 

@@ -1,4 +1,4 @@
----,T_investigate,R_alarm,T_lose,T_search,K,H_low,T_dwell,T_stale,T_stuck,T_lease,EngageRadius,AttackRange,ReactionLimit,FairnessLimit,MaxAttackers,R_search,Notes
-Defender,6.0,3000.0,3.0,8.0,2.0,0.25,0.5,2.0,3.0,4.0,500.0,180.0,0.0,0.0,2,600.0,"START VALUES from issue #99, not results. Tune in T42, freeze in T76. ReactionLimit and FairnessLimit not set (0): evaluation limits, set in T40."
-Ally,6.0,3000.0,3.0,8.0,2.0,0.25,0.5,2.0,3.0,4.0,500.0,180.0,0.0,0.0,2,600.0,"START VALUES: copy of Defender until T49. Tune in T42, freeze in T76."
-Commander,6.0,3000.0,3.0,8.0,2.0,0.25,0.5,2.0,3.0,4.0,500.0,180.0,0.0,0.0,2,600.0,"START VALUES: copy of Defender until T66. Tune in T42, freeze in T76."
+---,T_investigate,R_alarm,T_lose,T_search,K,H_low,T_dwell,T_stale,T_stuck,T_lease,EngageRadius,AttackRange,ReactionLimit,FairnessLimit,MaxAttackers,R_search,AttackCooldown,StaggerTime,Notes
+Defender,6.0,3000.0,3.0,8.0,2.0,0.25,0.5,2.0,3.0,4.0,500.0,180.0,0.0,0.0,2,600.0,1.2,0.4,"START VALUES from issue #99, not results. Tune in T42, freeze in T76. ReactionLimit and FairnessLimit not set (0): evaluation limits, set in T40."
+Ally,6.0,3000.0,3.0,8.0,2.0,0.25,0.5,2.0,3.0,4.0,500.0,180.0,0.0,0.0,2,600.0,1.2,0.4,"START VALUES: copy of Defender until T49. Tune in T42, freeze in T76."
+Commander,6.0,3000.0,3.0,8.0,2.0,0.25,0.5,2.0,3.0,4.0,500.0,180.0,0.0,0.0,2,600.0,1.2,0.4,"START VALUES: copy of Defender until T66. Tune in T42, freeze in T76."

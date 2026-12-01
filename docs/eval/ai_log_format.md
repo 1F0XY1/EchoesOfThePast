@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-01: attack, hits, stagger and death through the arbiter (T27): reason codes for T20 and T27 added to section 3.2 (checked against the DEV logs of 29 Nov to 1 Dec 2026); `EVENT_POSTED` details `amount=`, `from_damage`, `health_zero` added to section 3.1; T27 checks of `check_ailog.py` described (section 3.4); SC4 relies on HIT/STAGGERED rows and `Attack > WaitCircle` `attack_interrupted`.
 - 2026-11-30: weapon trace, damage and death (T24): records `DAMAGE` and `DEATH` added (written by `BPC_Health`, also by the test dummy); reason codes for death added (section 3.2); damage and death checks of `check_ailog.py` described (section 3.3); SC4 relies on `DEATH` and `STATE_CHANGE` > Dead.
 - 2026-11-29: defender states part 1 (T19): record `STATE_INIT` added; state rows and reason codes described from the DEV logs of 29 Nov 2026 (section 3.2); SC1 relies on `STATE_INIT`; note on the arbiter's `IsPending` check (section 3.1). `RUN_END` reason text matches the logs (`End Play in Editor`).
 - 2026-11-26: event arbiter v1 (T18): record `EVENT_CLEARED` added; arbiter rows and detail keys described from the DEV logs of 26 Nov 2026 (section 3.1).
@@ -87,8 +88,11 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `reset` | `EVENT_CLEARED` | Flag (no value): the row comes from `ResetArbiter`, not `ClearActiveEvent` |
 | `dropped` | `EVENT_CLEARED` (reset) | Number of queued events dropped by the reset |
 | `tag` | `EVENT_POSTED`, `PERCEPTION` | Noise tag of a hearing stimulus, for example `tag=Noise` |
+| `amount` | `EVENT_POSTED` HIT, STAGGERED (T27) | Damage of the non-lethal hit that posted the event, for example `amount=25.0` |
 
-Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
+Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
+
+On `EVENT_POSTED` ENEMY_IN_MELEE (T27) the detail shows `dist=` twice: once from the arbiter (distance to the source) and once from `MeleeCheck` (distance to the target). Both are distances in cm; scripts should read the first.
 
 Since T19 (29 Nov 2026), `PostEvent` decides "accepted" with an `IsPending(Id)` check: the new event counts as accepted when it is no longer in the queue after evaluation. Before this fix, an event that was accepted and cleared in the same evaluation (for example ALLY_DIED out of range) also got an `EVENT_QUEUED` row behind itself (seen in `Saved/AILogs/DEV_Full_seed0_20261129-151314.csv`, `behind=ALLY_DIED;rule=order`). DEV logs written before the fix can contain such rows; that `rule=order` row is not a real tie.
 
@@ -111,13 +115,33 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `engaged` | `EVENT_CLEARED` | Group event while the NPC is engaged with a valid target (priority 4 rule); no state change | not yet |
 | `enemy_in_sight` | `EVENT_CLEARED` | NOISE while the NPC has sight of an enemy; no state change | not yet |
 | `test_U` | `EVENT_CLEARED` | Test key U (from T18, section 3.1) | yes |
-| `health_zero;by=<id>` | `STATE_CHANGE` | Any state > Dead when health reaches 0 (T24). `by` is the `GetNPCId` of the damage causer | not yet |
-| `dead` | `EVENT_CLEARED` | `ResetArbiter` on death (T24): detail `reset;reason=dead;dropped=n` | not yet |
-| `health_zero` | `DEATH` | Health reached 0 (T24) | not yet |
+| `health_zero;by=<id>` | `STATE_CHANGE` | Any state > Dead when health reaches 0 (T24). `by` is the `GetNPCId` of the damage causer. Since T27 the row has event DIED | yes |
+| `dead` | `EVENT_CLEARED` | `ResetArbiter` on death (T24): detail `reset;reason=dead;dropped=n`. Since T27 this also clears the DIED event | yes |
+| `health_zero` | `DEATH` | Health reached 0 (T24) | yes |
+| `enemy_seen;target=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate or Alert > Chase on ENEMY_SEEN (T20) | yes |
+| `enemy_resighted;target=<id>` | `STATE_CHANGE` | Search > Chase when the enemy is seen again (T20) | yes |
+| `sight_lost;lost_s=<s>` | `STATE_CHANGE` | Chase > Search after `T_lose` without sight (T20). Also used after `attacked;by=` when the NPC never saw the attacker (T27) | yes |
+| `search_timeout` | `STATE_CHANGE` | Search > home state after `T_search` (T20) | yes |
+| `search_done` | `EVENT_CLEARED` | The ENEMY_SEEN of the chase is cleared when Search ends (T20) | yes |
+| `retarget` | `EVENT_POSTED` (free text) | ENEMY_SEEN posted by `CheckTargetSight` for another enemy in sight when the target is lost (T20) | not yet |
+| `enemy_in_melee;target=<id>` | `STATE_CHANGE` | Chase > Attack on ENEMY_IN_MELEE (T27) | yes |
+| `attack_done` | `STATE_CHANGE` | Attack > WaitCircle after a finished swing (T27) | yes |
+| `attack_interrupted` | `STATE_CHANGE` | Attack > WaitCircle when the swing montage was interrupted, for example by a hit (event column STAGGERED) (T27) | yes |
+| `cooldown_done;target=<id>` | `STATE_CHANGE` | WaitCircle > Attack after `AttackCooldown`, target still in `AttackRange` (T27) | yes |
+| `target_left_range` | `STATE_CHANGE` | WaitCircle > Chase when the target is out of `AttackRange` (T27). Also logged after the target died, until T35 handles invalid targets | yes |
+| `attacked;by=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate, Alert or Search > Chase on ATTACKED (T27) | yes |
+| `attack_started` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared after Chase > Attack (T27) | yes |
+| `no_attack` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared without an attack (`CanAttack` false) (T27) | yes |
+| `stagger_end` | `EVENT_CLEARED` | HIT or STAGGERED cleared when `StaggerTime` ends (T27) | yes |
+| `engaged` (ATTACKED) | `EVENT_CLEARED` | ATTACKED while the NPC is in Chase, WaitCircle or Attack; no state change (T27; re-targeting is T35) | yes |
+| `attacked_done` | `EVENT_CLEARED` | ATTACKED cleared after > Chase (T27) | yes |
+| `ignored` | `EVENT_CLEARED` | ATTACKED in a state that does not react to it (T27) | not yet |
 
 `ALLY_DIED` posting on death (to living NPCs of the same faction, filtered by `R_alarm` on arrival) is **pending** (open question 7 in the T24 plan): nothing in the repo shows it was adopted, so no `EVENT_POSTED` free text (such as `ally_died`) is documented for it yet.
 
-A state clears its event only after its state change, so `EVENT_CLEARED` follows the `STATE_CHANGE` row. Events the states do not handle yet (for example ENEMY_SEEN, HIT) stay active and get one `NOTE` row with detail `unhandled_in_T19` (no `reason=` key; seen in `DEV_Full_seed0_20261129-152048.csv`). T20 and T27 will replace this.
+A state clears its event only after its state change, so `EVENT_CLEARED` follows the `STATE_CHANGE` row. Events the states do not handle yet stay active and get one `NOTE` row with detail `unhandled` (`unhandled_in_T19` in logs before T20, for example `DEV_Full_seed0_20261129-152048.csv`). Since T27, ENEMY_SEEN, ENEMY_IN_MELEE, HIT, STAGGERED, ATTACKED and DIED are all handled.
+
+Death since T27 (plan step 16): `DEATH`, then at the same time_s `EVENT_POSTED` DIED (`health_zero`), `EVENT_PREEMPTED` of the active event if there was one (`by=DIED`), `EVENT_ACCEPTED` DIED, `STATE_CHANGE` X > Dead with event DIED and `health_zero;by=<id>`, and `EVENT_CLEARED` `reset;reason=dead;dropped=n` (seen in `DEV_Full_seed0_20261201-174142.csv`). A lethal hit posts no HIT, STAGGERED or ATTACKED.
 
 ### 3.3 Damage and death checks in `check_ailog.py` (T24)
 
@@ -139,6 +163,22 @@ As implemented in `tools/scoring/check_ailog.py`. Checked per `npc_id`. "Same ti
 
 Order matters: `STATE_CHANGE` > Dead must come after the `DEATH` row (higher `seq`). The `STATE_CHANGE` > Dead row also goes through the T19 checks (the pair must be a row of `DT_AllowedTransitions`). Actors without `STATE_INIT` (the player, the test dummy) get only the `DAMAGE` and `DEATH` checks. The script does not check `role`, `target_id` or the `reason` value on `DAMAGE` and `DEATH` rows, apart from the general check that a non-empty role is a known `E_AIRole` name.
 
+### 3.4 Attack, hit and death checks in `check_ailog.py` (T27)
+
+As implemented in `tools/scoring/check_ailog.py`. `AttackCooldown` and `StaggerTime` are read from the NPC's `PARAMS` row, never typed in the script.
+
+| Rule | Result if broken |
+|---|---|
+| A `STATE_CHANGE` > Attack never has event HIT or STAGGERED | error |
+| A `STATE_CHANGE` > Attack comes at least `StaggerTime` after the NPC's last `EVENT_ACCEPTED` HIT or STAGGERED | error |
+| Each WaitCircle > Attack comes at least `AttackCooldown` after the NPC's last Attack > WaitCircle | error |
+| Dead NPCs never attack: no `DAMAGE` row whose target_id (the causer) is an NPC with a `DEATH` row | error |
+| No `EVENT_POSTED` HIT, STAGGERED or ATTACKED for an NPC after its health 0 `DAMAGE` row | error |
+| NPC with a `STATE_INIT`: `DEATH` is followed at the same time_s by `EVENT_POSTED` DIED, and its `STATE_CHANGE` > Dead has event DIED | error in a file with at least one `EVENT_POSTED` DIED, warning in older files (T24 direct death path) |
+| Chase > Search after `attacked;by=` without any SIGHT_GAINED: `T_lose` is measured from that `STATE_CHANGE` > Chase (or a later SIGHT_LOST), not required to follow a SIGHT_LOST | error if less than `T_lose` |
+
+The T27 plan's warning "DAMAGE for Player after the player's DEATH" is covered, more strictly, by the T24 error "No `DAMAGE` row after DEATH" (section 3.3).
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
@@ -148,6 +188,6 @@ Not results; only which rows each scenario's success condition will read.
 | SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
-| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `DEATH` and `STATE_CHANGE` > Dead (invalid targets, T24) |
+| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27) |
 | SC5 Group coordination | token records from T28 |
 | All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |
