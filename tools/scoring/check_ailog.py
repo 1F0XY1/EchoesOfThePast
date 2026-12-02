@@ -59,6 +59,61 @@ are read from that NPC's PARAMS row, never typed here:
   so logs from the T24 direct death path still pass.
 The T27 plan's "DAMAGE for Player after the player's DEATH" warning is
 already covered, more strictly, by the T24 error "DAMAGE after DEATH".
+T28: a WaitCircle > Attack of an NPC that entered WaitCircle from Chase
+(no_token) and never attacked before has no Attack > WaitCircle to measure
+the cooldown from; that case is skipped, not an error.
+
+Attack-token checks (T28, FR6, NF2, scenarios 4 and 5). max and lease are
+read from the TOKEN rows' own detail, never typed here:
+- TOKEN_GRANTED/DENIED/RELEASED/EXPIRED have a target_id; detail has numeric
+  holders and max, and leases=on|off. npc_id may be empty only on
+  TOKEN_EXPIRED reason=holder_dead (holder actor already destroyed);
+- holder count per target, rebuilt from GRANTED (+1) and RELEASED/EXPIRED
+  (-1): never above max, always equal to the row's holders; no GRANTED to an
+  NPC that already holds on that target, no RELEASED/EXPIRED for an NPC that
+  does not hold;
+- no attack without a token: at every STATE_CHANGE > Attack the NPC holds a
+  token (its TOKEN_GRANTED comes just before, or it already held one);
+- an NPC still in Attack after its token was taken away (lease expiry,
+  target_dead) is a WARNING (stuck swing, T33/T34);
+- every Attack > WaitCircle comes right after (same time_s) a TOKEN_RELEASED
+  for that NPC with reason attack_done or attack_interrupted, unless its
+  token was already taken away during the swing;
+- with leases=on, an NPC's DEATH while holding a token is followed at the
+  same time_s by TOKEN_RELEASED reason=dead; no TOKEN row for an NPC after its
+  DEATH (except that release); no TOKEN_GRANTED for a target after the
+  target's DEATH;
+- stale tokens (scenario 4 "0 stale tokens"): with leases=on, a TOKEN_DENIED
+  on a target while one of its leases is older than lease (+ --tol) is an
+  error;
+- all of the above only in files with at least one TOKEN row, so logs from
+  before T28 (no token system) still pass;
+- fairness (report only, FairnessLimit not set until T40): the largest
+  waited= per file, and NPCs that were denied but never granted afterwards,
+  are printed as INFO lines; nothing is judged.
+T29: TOKEN_RELEASED reason=approach_failed (Attack gave the token back because
+the walk in failed) counts like attack_done: Attack > WaitCircle approach_failed
+follows it at the same time_s.
+
+Wait/circle checks (T29, FR6, scenario 5). EngageRadius and AttackCooldown
+are read from the NPC's PARAMS row, never typed here. Only files with at least
+one STATE_CHANGE > WaitCircle that has dist= in its detail are checked:
+- every Chase > Attack and Chase > WaitCircle with dist= has dist at or below
+  EngageRadius (+1 cm for rounding);
+- every WaitCircle > Chase target_left_range has dist above EngageRadius,
+  except after the death of the NPC's target (target= of its last state row),
+  which is counted as INFO (re-targeting comes in T35);
+- every Chase > WaitCircle no_token has a TOKEN_DENIED for that NPC at the
+  same time_s, or the NPC is still waiting (its last TOKEN_DENIED is later
+  than its last TOKEN_GRANTED; only the first refusal is logged, T28);
+- every Chase > WaitCircle cooldown comes less than AttackCooldown after the
+  NPC's last Attack > WaitCircle;
+- every Attack > WaitCircle approach_failed comes right after (same time_s)
+  TOKEN_RELEASED approach_failed for that NPC, unless its token was already
+  taken away during the attack (target_dead or lease);
+- circling (report only): WaitCircle stays longer than AttackCooldown that
+  left with moves=0 are printed as INFO; nothing is judged;
+- fall-back condition (report only): NOTE fallback_due rows counted per why=.
 """
 import argparse
 import csv
@@ -72,7 +127,9 @@ REQUIRED = ["time_s", "seq", "run_id", "scenario", "version", "seed", "record",
 RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "EVENT_POSTED", "EVENT_ACCEPTED", "EVENT_QUEUED", "EVENT_EXPIRED",
            "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION", "EVENT_CLEARED",
-           "STATE_INIT", "DAMAGE", "DEATH"}
+           "STATE_INIT", "DAMAGE", "DEATH",
+           "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED"}
+TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
 
 
@@ -120,7 +177,7 @@ def check(path, events, states, allowed, tol=0.001):
     errors, warnings = [], []
     counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
               "lose_checked": 0, "search_checked": 0, "DAMAGE": 0, "DEATH": 0,
-              "attack_checked": 0, "cooldown_checked": 0}
+              "attack_checked": 0, "cooldown_checked": 0, "token_rows": 0, "notes": []}
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         missing = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
@@ -147,6 +204,7 @@ def check(path, events, states, allowed, tol=0.001):
     dead_state = {}  # npc_id -> line of its STATE_CHANGE > Dead, None while expected
     hit_at = {}  # npc_id -> time_s of its last EVENT_ACCEPTED HIT/STAGGERED (T27)
     wait_at = {}  # npc_id -> time_s of its last Attack > WaitCircle (T27)
+    wait_from = {}  # npc_id -> from_state of its last > WaitCircle (T28)
     zero_hp = {}  # npc_id -> line of its health 0 DAMAGE row (T27)
     died_post = {}  # npc_id -> line of EVENT_POSTED DIED after its DEATH, None while expected
     died_strict = any(r["record"] == "EVENT_POSTED" and r["event"] == "DIED" for r in rows)
@@ -340,15 +398,22 @@ def check(path, events, states, allowed, tol=0.001):
                         errors.append(f"{where}: {npc} WaitCircle > Attack, but no AttackCooldown "
                                       f"in its PARAMS row")
                     elif npc not in wait_at:
-                        errors.append(f"{where}: {npc} WaitCircle > Attack without an "
-                                      f"Attack > WaitCircle before it")
+                        if wait_from.get(npc) == "Attack":
+                            errors.append(f"{where}: {npc} WaitCircle > Attack without an "
+                                          f"Attack > WaitCircle before it")
+                        else:
+                            counts["cooldown_checked"] -= 1  # T28: first attack after no_token
                     elif t - wait_at[npc] < cooldown - tol:
                         errors.append(f"{where}: {npc} WaitCircle > Attack {t - wait_at[npc]:.3f} s "
                                       f"after Attack > WaitCircle, less than AttackCooldown {cooldown}")
                 if frm == "Attack" and to == "WaitCircle":
                     wait_at[npc] = t
+                if to == "WaitCircle":
+                    wait_from[npc] = frm
             elif (frm, to) in allowed:
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
+    token_checks(rows, errors, warnings, counts, tol)
+    circle_checks(rows, params, errors, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -358,6 +423,242 @@ def check(path, events, states, allowed, tol=0.001):
             died_issues.append(f"end of file: {npc} died at line {died[npc][1]} but no "
                                f"EVENT_POSTED DIED followed")
     return errors, warnings, len(rows), counts
+
+
+def token_checks(rows, errors, warnings, counts, tol):
+    """T28 attack-token checks, on the rows in file order (line = index + 2).
+    Logs without any TOKEN row (before T28) are skipped, so old runs still pass."""
+    if not any(r["record"] in TOKEN_RECORDS for r in rows):
+        return
+    holders = {}  # target_id -> {npc_id: grant time_s}
+    state = {}  # npc_id -> last state (STATE_INIT / STATE_CHANGE)
+    died = {}  # npc_id -> time_s of its DEATH row
+    pending_dead = {}  # npc_id -> (time_s, line) waiting for TOKEN_RELEASED reason=dead
+    lost_in_attack = set()  # NPCs whose token was taken away while in Attack
+    released_at = {}  # npc_id -> (time_s, reason) of its last TOKEN_RELEASED
+    leases_on = {}  # target_id -> leases flag from its last TOKEN row
+    lease_len = {}  # target_id -> lease from its last TOKEN_GRANTED row
+    max_waited, denied_never = None, {}
+
+    def holds(npc):
+        return any(npc in h for h in holders.values())
+
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        rec, npc, tgt = r["record"], r["npc_id"], r["target_id"]
+        detail = parse_detail(r["detail"] or "")
+        for n, (td, line) in list(pending_dead.items()):
+            if t > td + tol:
+                errors.append(f"line {line}: {n} DEATH while holding a token, but no TOKEN_RELEASED "
+                              f"reason=dead at the same time_s")
+                del pending_dead[n]
+        if rec in ("STATE_INIT", "STATE_CHANGE"):
+            frm, to = r["from_state"], r["to_state"]
+            if rec == "STATE_CHANGE" and npc:
+                if to == "Attack" and not holds(npc):
+                    errors.append(f"{where}: {npc} {frm} > Attack without holding a token")
+                if frm == "Attack" and to == "WaitCircle":
+                    rel = released_at.get(npc)
+                    ok = (rel is not None and abs(rel[0] - t) <= tol
+                          and rel[1] in ("attack_done", "attack_interrupted", "approach_failed"))
+                    if not ok and npc not in lost_in_attack:
+                        errors.append(f"{where}: {npc} Attack > WaitCircle without TOKEN_RELEASED "
+                                      f"attack_done/attack_interrupted at the same time_s")
+                if frm == "Attack":
+                    lost_in_attack.discard(npc)
+            if npc:
+                state[npc] = to
+            continue
+        if rec == "DEATH" and npc:
+            died[npc] = t
+            if any(npc in h and leases_on.get(tg, True) for tg, h in holders.items()):
+                pending_dead[npc] = (t, i)
+            continue
+        if rec not in TOKEN_RECORDS:
+            continue
+        counts["token_rows"] += 1
+        h_row, m_row = num(detail, "holders"), num(detail, "max")
+        if not tgt:
+            errors.append(f"{where}: {rec} without target_id")
+            continue
+        if h_row is None or m_row is None or detail.get("leases") not in ("on", "off"):
+            errors.append(f"{where}: {rec} needs numeric holders and max and leases=on|off in "
+                          f"detail, got {r['detail']!r}")
+            continue
+        leases_on[tgt] = detail["leases"] == "on"
+        reason = detail.get("reason", "")
+        if not npc and not (rec == "TOKEN_EXPIRED" and reason == "holder_dead"):
+            errors.append(f"{where}: {rec} without npc_id (allowed only for TOKEN_EXPIRED "
+                          f"reason=holder_dead)")
+        if npc in died and not (rec == "TOKEN_RELEASED" and reason == "dead"
+                                and abs(t - died[npc]) <= tol):
+            errors.append(f"{where}: {rec} for {npc} after its DEATH")
+        if rec == "TOKEN_GRANTED" and tgt in died:
+            errors.append(f"{where}: TOKEN_GRANTED on target {tgt} after its DEATH")
+        hs = holders.setdefault(tgt, {})
+        if rec == "TOKEN_GRANTED":
+            if npc in hs:
+                errors.append(f"{where}: TOKEN_GRANTED to {npc}, which already holds on {tgt}")
+            hs[npc] = t
+            w, lease = num(detail, "waited"), num(detail, "lease")
+            if w is not None:
+                max_waited = w if max_waited is None else max(max_waited, w)
+            if lease is not None:
+                lease_len[tgt] = lease
+            denied_never.pop(npc, None)
+        elif rec in ("TOKEN_RELEASED", "TOKEN_EXPIRED"):
+            if npc and npc not in hs:
+                errors.append(f"{where}: {rec} for {npc}, which holds no token on {tgt}")
+            if npc:
+                hs.pop(npc, None)
+            else:  # holder_dead with an empty id: the holder actor was destroyed
+                gone = [n for n in hs if n in died]
+                if gone:
+                    hs.pop(gone[0])
+            if rec == "TOKEN_RELEASED":
+                released_at[npc] = (t, reason)
+                if reason == "dead":
+                    pending_dead.pop(npc, None)
+            if npc and state.get(npc) == "Attack" and reason not in ("attack_done", "attack_interrupted",
+                                                                       "approach_failed"):
+                lost_in_attack.add(npc)
+                warnings.append(f"{where}: {npc} lost its token ({rec} reason={reason}) while still "
+                                f"in Attack")
+        elif rec == "TOKEN_DENIED":
+            denied_never.setdefault(npc, i)
+            lease = lease_len.get(tgt)
+            if detail["leases"] == "on" and lease is not None:
+                for holder, g in hs.items():
+                    if t - g > lease + tol:
+                        errors.append(f"{where}: stale token: TOKEN_DENIED on {tgt} while {holder}'s "
+                                      f"lease is {t - g:.3f} s old (lease {lease:g})")
+        if len(hs) != int(h_row):
+            errors.append(f"{where}: {tgt} has {len(hs)} holders by the log, but the row says "
+                          f"holders={h_row:g}")
+        if len(hs) > m_row:
+            errors.append(f"{where}: {tgt} has {len(hs)} holders, more than max={m_row:g}")
+    for n, (td, line) in pending_dead.items():
+        errors.append(f"line {line}: {n} DEATH while holding a token, but no TOKEN_RELEASED reason=dead")
+    if counts["token_rows"]:
+        if max_waited is not None:
+            counts["notes"].append(f"fairness: largest waited={max_waited:g} s")
+        if denied_never:
+            counts["notes"].append("fairness: denied and never granted afterwards: "
+                                   + ", ".join(f"{n} (first denied line {l})"
+                                               for n, l in sorted(denied_never.items())))
+
+
+def circle_checks(rows, params, errors, counts, tol):
+    """T29 wait/circle checks, on the rows in file order (line = index + 2).
+    Only files with at least one STATE_CHANGE > WaitCircle that has dist= in its
+    detail are checked (logs from before T29 still pass)."""
+    if not any(r["record"] == "STATE_CHANGE" and r["to_state"] == "WaitCircle"
+               and "dist=" in (r["detail"] or "") for r in rows):
+        return
+    counts["circle_checked"] = 0
+    died = {}  # actor id -> time_s of its DEATH row
+    target_of = {}  # npc_id -> target= from its last STATE_CHANGE detail
+    granted_at = {}  # npc_id -> time_s of its last TOKEN_GRANTED
+    denied_at = {}  # npc_id -> time_s of its last TOKEN_DENIED
+    released = {}  # npc_id -> (time_s, reason) of its last TOKEN_RELEASED
+    attack_end = {}  # npc_id -> time_s of its last Attack > WaitCircle
+    wc_enter = {}  # npc_id -> time_s it entered WaitCircle
+    frozen, fallback, dead_target_exits = [], {}, 0
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        rec, npc = r["record"], r["npc_id"]
+        detail = parse_detail(r["detail"] or "")
+        if rec == "DEATH" and npc:
+            died[npc] = t
+        elif rec == "TOKEN_GRANTED" and npc:
+            granted_at[npc] = t
+        elif rec == "TOKEN_DENIED" and npc:
+            denied_at[npc] = t
+        elif rec in ("TOKEN_RELEASED", "TOKEN_EXPIRED") and npc:
+            released[npc] = (t, detail.get("reason", "") if rec == "TOKEN_RELEASED" else "expired")
+        elif rec == "NOTE" and "fallback_due" in detail:
+            why = detail.get("why", "?")
+            fallback[why] = fallback.get(why, 0) + 1
+        if rec != "STATE_CHANGE" or not npc:
+            continue
+        frm, to = r["from_state"], r["to_state"]
+        reason = detail.get("reason", "")
+        if "target" in detail:
+            target_of[npc] = detail["target"]
+        dist = num(detail, "dist")
+        engage = param(params, npc, "EngageRadius")
+        # Engage distance: decisions at EngageRadius (+1 cm for rounding)
+        if frm == "Chase" and to in ("Attack", "WaitCircle") and dist is not None:
+            counts["circle_checked"] += 1
+            if engage is None:
+                errors.append(f"{where}: {npc} Chase > {to} with dist=, but no EngageRadius in its PARAMS row")
+            elif dist > engage + 1.0:
+                errors.append(f"{where}: {npc} Chase > {to} at dist {dist:g}, above EngageRadius {engage:g}")
+        if frm == "WaitCircle" and to == "Chase" and reason == "target_left_range" and dist is not None:
+            counts["circle_checked"] += 1
+            tgt = target_of.get(npc)
+            if tgt in died and died[tgt] <= t + tol:
+                dead_target_exits += 1  # target dead: not a range exit (T35 re-targeting)
+            elif engage is not None and dist <= engage:
+                errors.append(f"{where}: {npc} WaitCircle > Chase target_left_range at dist {dist:g}, "
+                              f"not above EngageRadius {engage:g}")
+        # No token, no attack, after a refusal
+        if frm == "Chase" and to == "WaitCircle" and reason == "no_token":
+            counts["circle_checked"] += 1
+            d, g = denied_at.get(npc), granted_at.get(npc)
+            same = d is not None and abs(d - t) <= tol
+            waiting = d is not None and (g is None or d > g)
+            if not (same or waiting):
+                errors.append(f"{where}: {npc} Chase > WaitCircle no_token without a TOKEN_DENIED "
+                              f"at the same time_s and not waiting in the queue")
+        # Cooldown entry
+        if frm == "Chase" and to == "WaitCircle" and reason == "cooldown":
+            counts["circle_checked"] += 1
+            cooldown, last = param(params, npc, "AttackCooldown"), attack_end.get(npc)
+            if cooldown is None or last is None:
+                errors.append(f"{where}: {npc} Chase > WaitCircle cooldown without an earlier "
+                              f"Attack > WaitCircle or AttackCooldown in PARAMS")
+            elif t - last >= cooldown + tol:
+                errors.append(f"{where}: {npc} Chase > WaitCircle cooldown {t - last:.3f} s after its "
+                              f"last attack, not less than AttackCooldown {cooldown}")
+        # Approach failure
+        if frm == "Attack" and to == "WaitCircle" and reason == "approach_failed":
+            counts["circle_checked"] += 1
+            rel = released.get(npc)
+            same = rel and abs(rel[0] - t) <= tol and rel[1] == "approach_failed"
+            # token already taken away during the attack (target_dead, lease): nothing left to release
+            gone = rel and rel[1] != "approach_failed" and rel[0] >= granted_at.get(npc, float("inf"))
+            if not (same or gone):
+                errors.append(f"{where}: {npc} Attack > WaitCircle approach_failed without TOKEN_RELEASED "
+                              f"approach_failed at the same time_s")
+        if frm == "Attack" and to == "WaitCircle":
+            attack_end[npc] = t
+        # Circling (report only)
+        if frm == "WaitCircle" and npc in wc_enter:
+            cooldown = param(params, npc, "AttackCooldown")
+            stay = t - wc_enter.pop(npc)
+            if cooldown is not None and stay > cooldown and detail.get("moves") == "0":
+                frozen.append(f"{npc} {stay:.1f} s (left at line {i})")
+        if to == "WaitCircle":
+            wc_enter[npc] = t
+    if frozen:
+        counts["notes"].append("circling: WaitCircle stays longer than AttackCooldown with moves=0: "
+                               + ", ".join(frozen))
+    else:
+        counts["notes"].append("circling: no WaitCircle stay longer than AttackCooldown left with moves=0")
+    if dead_target_exits:
+        counts["notes"].append(f"circling: {dead_target_exits} WaitCircle > Chase target_left_range after "
+                               f"the target's DEATH (not range-checked)")
+    if fallback:
+        counts["notes"].append("fall-back condition: " + ", ".join(f"why={k}: {v}" for k, v in sorted(fallback.items())))
 
 
 def main():
@@ -381,9 +682,12 @@ def main():
                      f"{counts['STATE_CHANGE']} STATE_CHANGE, {counts['ILLEGAL_TRANSITION']} ILLEGAL_TRANSITION, "
                      f"{counts['lose_checked']} T_lose checks, {counts['search_checked']} T_search checks, "
                      f"{counts['DAMAGE']} DAMAGE, {counts['DEATH']} DEATH, "
-                     f"{counts['attack_checked']} Attack checks, {counts['cooldown_checked']} cooldown checks")
+                     f"{counts['attack_checked']} Attack checks, {counts['cooldown_checked']} cooldown checks, "
+                     f"{counts['token_rows']} TOKEN rows"
+                     + (f", {counts['circle_checked']} circle checks" if "circle_checked" in counts else ""))
         lines += [f"  ERROR {e}" for e in errors[:50]]
         lines += [f"  WARNING {w}" for w in warnings]
+        lines += [f"  INFO {x}" for x in counts["notes"]]
     text = "\n".join(lines)
     print(text)
     if a.report:

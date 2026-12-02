@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-02: wait/circle state (T29), section 3 "Implemented in T29"; T27 and T28 "until T29" notes marked as replaced; five circle parameters (section 4).
 - 2026-12-01: attack tokens with leases (T28), section 3 "Implemented in T28".
 - 2026-12-01: NPC attack, hits, stagger and death through the arbiter (T27). Extra parameters `AttackCooldown` and `StaggerTime` (section 4). Missing T20 notes added (section 3) and `R_search` listed (section 4).
 - 2026-11-30: weapon trace, damage and death (T24).
@@ -73,8 +74,8 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - Search visits random reachable points within `R_search` of the last known location and returns to the home state after `T_search` (`search_timeout`); the ENEMY_SEEN of the chase is then cleared (`search_done`).
   - One `HasSight` flag per NPC; a sighting of a non-target while the target is still seen does not change the target. Per-target sight is T35.
 - **Implemented in T27 (attack, hits, stagger, death through the arbiter):**
-  - **Attack without tokens until T28:** an NPC in Chase attacks when the target is within `AttackRange`, alive, the NPC is not staggered and `AttackCooldown` has passed. A 0.1 s check posts ENEMY_IN_MELEE once when the target enters `AttackRange`. Chase walks up to melee distance (Move To radius 50, temporary until T29). With several defenders all of them attack at once until T28 adds tokens.
-  - **Cooldown in WaitCircle until T29:** after a swing (or an interrupted swing) the NPC goes Attack > WaitCircle, stands and faces the target, and goes back to Attack after `AttackCooldown` if the target is still in range, or to Chase if it has left. Circling comes with T29.
+  - **Attack without tokens until T28:** an NPC in Chase attacks when the target is within `AttackRange`, alive, the NPC is not staggered and `AttackCooldown` has passed. A 0.1 s check posts ENEMY_IN_MELEE once when the target enters `AttackRange`. Chase walks up to melee distance (Move To radius 50, temporary until T29). With several defenders all of them attack at once until T28 adds tokens. (Replaced in T28 and T29.)
+  - **Cooldown in WaitCircle until T29:** after a swing (or an interrupted swing) the NPC goes Attack > WaitCircle, stands and faces the target, and goes back to Attack after `AttackCooldown` if the target is still in range, or to Chase if it has left. (Replaced in T29: the NPC circles.)
   - **No attacks on a dead target:** `CanAttack` is false when the target's `BPC_Health` is dead. Full target validity and re-targeting stay with T35.
   - **HIT vs STAGGERED:** one event per non-lethal hit: STAGGERED if the NPC was in Attack (the hit interrupts its swing), otherwise HIT. Both play the hit reaction, stop movement, and block attacks for `StaggerTime`; the event is cleared when the stagger ends.
   - **ATTACKED queued behind the hit:** ATTACKED (priority 2) is posted after the HIT/STAGGERED (priority 1) and waits in the queue until the stagger ends (`T_stale` is longer than `StaggerTime`). An NPC that is not engaged then goes to Chase towards the attacker (`attacked;by=`); if it never sees the attacker, Chase becomes Search after `T_lose`. An engaged NPC clears it (`engaged`).
@@ -83,14 +84,23 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - Hit reaction animation: a generic stand-in from the template's Rifle set [F].
 - **Implemented in T28 (attack tokens with leases):**
   - **Tokens per target:** every possible target (the player, and `BP_NPCBase` with its children) has a `BPC_AttackTokens` component. Its number of tokens is `MaxAttackers` from the `DT_AIParams` row named by the component's `ParamsRole` (default `Defender` for every target for now; the player has no row of its own). An NPC enters Attack only with a token on its target.
-  - **Where the decision is made:** still at `AttackRange` through ENEMY_IN_MELEE (T27), not at `EngageRadius` as in section 1. Moving the decision out to `EngageRadius` is T29.
+  - **Where the decision is made:** still at `AttackRange` through ENEMY_IN_MELEE (T27), not at `EngageRadius` as in section 1. Moving the decision out to `EngageRadius` is T29. (Replaced in T29.)
   - **First come, first served:** a refused NPC joins the target's queue. A free token goes only to the first NPCs in the queue ("ahead < free"), so an NPC that just released cannot win the token back ahead of one that has been waiting.
   - **Leases:** each token has a lease of `T_lease`. Leases are checked when anyone asks for a token on that target; a lease older than `T_lease`, or a holder that is invalid or dead, is taken back (`TOKEN_EXPIRED`).
   - **Queue timeout:** a waiting NPC that has not asked again for `T_lease` seconds loses its place silently (reuses `T_lease`, no new parameter).
-  - **Release:** on the end of a swing and on an interrupted swing (`OnAttackDone`, before Attack > WaitCircle), on the holder's death (`HandleDeath`), and for all holders when the target dies (the queue is emptied too). An NPC that leaves WaitCircle for Chase, or dies, also leaves the queue.
+  - **Release:** on the end of a swing and on an interrupted swing (`OnAttackDone`, before Attack > WaitCircle), on the holder's death (`HandleDeath`), and for all holders when the target dies (the queue is emptied too). An NPC that dies also leaves the queue. (In T28 an NPC that left WaitCircle for Chase also left the queue; replaced in T29, see below.)
   - **`UseLeases` switch** on the component (default on). Off: no lease expiry, no dead-holder pruning and no release on the holder's death (release at the end of a swing still works). For the naive version (T36), which decides finally.
-  - **Waiting until T29:** NPCs without a token stand in WaitCircle facing the target at melee distance and ask again every 0.1 s (the T27 melee check); only the first refusal is logged. No `TokenRetry` parameter. Circling and keeping a distance are T29.
+  - **Waiting until T29:** NPCs without a token stand in WaitCircle facing the target at melee distance and ask again every 0.1 s (the T27 melee check); only the first refusal is logged. No `TokenRetry` parameter. Circling and keeping a distance are T29. (Replaced in T29.)
   - A token that expires while its holder is still swinging only gives a check-script warning in T28; stopping the swing belongs to T33/T34.
+- **Implemented in T29 (wait/circle):**
+  - **Engage decision at `EngageRadius`:** the 0.1 s `MeleeCheck` decides in Chase when the target is alive and within `EngageRadius` and the NPC is not staggered: with `AttackCooldown` passed it asks for a token (Attack, or WaitCircle `no_token`); during the cooldown it goes to WaitCircle `cooldown` without asking. No arbiter event; ENEMY_IN_MELEE stays the "enemy within melee range" event at `AttackRange`.
+  - **Leaving WaitCircle:** target outside `EngageRadius` (Chase, `target_left_range`), or a token granted after the cooldown (Attack). Waiting NPCs ask again every 0.1 s; no `TokenRetry` parameter. An NPC that drops back to Chase keeps its place in the queue; the T28 queue timeout (`T_lease`) removes it if it stops asking.
+  - **Circling:** `BTT_NextCirclePoint` picks a point on a circle around the target: radius = the NPC's current distance clamped to `CircleRadiusMin`..`CircleRadiusMax`, one step of `CircleStepDeg` along the circle. A point is used only if a Visibility line trace from the target to it is clear, it projects onto the NavMesh, and no living NPC stands within `CircleSpacing` of it; otherwise the other direction is tried, and if that fails too the NPC stands for this round. Direction from the NPC id (odd ids counter-clockwise, even clockwise), flipped only when blocked, so runs repeat without random numbers. Move To with strafe, then Wait 0.5 s (random deviation 0).
+  - **Facing:** while in WaitCircle the NPC keeps its focus on the target and walks at `CircleSpeed`; the movement settings it had at BeginPlay come back when it leaves WaitCircle (`ApplyStateMovement`, called from `SetAIState`).
+  - **Local avoidance:** RVO avoidance on the NPCs' Character Movement (default radius and weight). Detour Crowd not used.
+  - **Attack walks in:** with the token granted at up to `EngageRadius`, Attack first moves to the target (Move To radius 50, Time Limit 3.0 s; 2.0 s in the first T29 test runs, raised on 2 Dec 2026 because with five defenders up to 23 of 35 walk-ins failed), then swings. If the walk in fails, the token is released and the NPC goes back to WaitCircle (`approach_failed`), and `AttackCooldown` starts. The Attack state now holds the token during the walk in, so the lease must cover walk plus swing.
+  - **Fall-back condition, logged only:** once per WaitCircle stay, a `NOTE` `fallback_due` when the enemy-to-ally ratio within `EngageRadius` is above `K` (the NPC counts itself as an ally) or its health fraction is below `H_low`. No state change; the Fall back state comes in T51.
+  - **No EQS** for the core: circle points come from the simple maths above (decision 003, `docs/decisions/003_eqs.md`); EQS stays stretch S10.
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.
   2. Blend out the montage.
@@ -128,6 +138,11 @@ Start values from issue #99, not results; tuned in T42, frozen in T76. They are 
 | `R_search` | Radius around the last known location in which Search picks points (T20). Not in the proposal's parameter list | 600.0 cm | set in T76 |
 | `AttackCooldown` | Minimum time between two attacks of one NPC (T27). Not in the proposal's parameter list | 1.2 s | set in T76 |
 | `StaggerTime` | Time an NPC is staggered by a non-lethal hit, with no attacks (T27). Not in the proposal's parameter list | 0.4 s | set in T76 |
+| `CircleRadiusMin` | Smallest circle radius around the target while waiting (T29). Not in the proposal's parameter list | 300.0 cm | set in T76 |
+| `CircleRadiusMax` | Largest circle radius; kept below `EngageRadius` so waiting NPCs do not sit on the Chase line (T29). Not in the proposal's parameter list | 450.0 cm | set in T76 |
+| `CircleStepDeg` | Angle of one circle move (T29). Not in the proposal's parameter list | 30.0 degrees | set in T76 |
+| `CircleSpacing` | A circle point closer than this to another living NPC counts as blocked (T29). Not in the proposal's parameter list | 150.0 cm | set in T76 |
+| `CircleSpeed` | Walk speed while circling (T29). Not in the proposal's parameter list | 200.0 cm/s | set in T76 |
 
 ### Perception values
 

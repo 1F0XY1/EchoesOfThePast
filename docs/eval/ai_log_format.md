@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-02: wait/circle (T29): NOTE `fallback_due` (section 3); keys `dist`, `moves` and the fall-back keys (3.1); reason codes `cooldown;target=`, `approach_failed`, `fallback_due`, and `dist`/`moves` on `token_granted`, `no_token`, `target_left_range`, decided at `EngageRadius` (3.2); token checks now in the script (3.5); proposed T29 checks (3.6). New `PARAMS` keys `CircleRadiusMin`, `CircleRadiusMax`, `CircleStepDeg`, `CircleSpacing`, `CircleSpeed`.
 - 2026-12-01: attack tokens (T28): records `TOKEN_GRANTED`, `TOKEN_DENIED`, `TOKEN_RELEASED`, `TOKEN_EXPIRED` added (section 3); token detail keys (3.1); token reason codes, `token_granted;target=` replaces `cooldown_done;target=` and `enemy_in_melee;target=` (3.2); proposed token checks (3.5, not yet in `check_ailog.py`); SC4 and SC5 name the TOKEN records (section 4).
 - 2026-12-01: attack, hits, stagger and death through the arbiter (T27): reason codes for T20 and T27 added to section 3.2 (checked against the DEV logs of 29 Nov to 1 Dec 2026); `EVENT_POSTED` details `amount=`, `from_damage`, `health_zero` added to section 3.1; T27 checks of `check_ailog.py` described (section 3.4); SC4 relies on HIT/STAGGERED rows and `Attack > WaitCircle` `attack_interrupted`.
 - 2026-11-30: weapon trace, damage and death (T24): records `DAMAGE` and `DEATH` added (written by `BPC_Health`, also by the test dummy); reason codes for death added (section 3.2); damage and death checks of `check_ailog.py` described (section 3.3); SC4 relies on `DEATH` and `STATE_CHANGE` > Dead.
@@ -54,7 +55,7 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `RUN_END` | Logger, last row | detail: `reason=...` (`End Play in Editor` when PIE stops; `LEVEL_END` not seen yet; T37 adds `SUCCESS`, `FAIL`, `TIMEOUT`) |
 | `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...` |
 | `PERCEPTION` | Perception handler (T16, wired in T21) | npc_id, role, target_id, detail: `SIGHT_GAINED`, `SIGHT_LOST` or `HEARD;tag=...` |
-| `NOTE` | Test keys only | detail |
+| `NOTE` | Test keys, `BPC_AttackTokens` Begin Play (T28) and `CheckFallBackCondition` (T29: `fallback_due;...`, at most once per WaitCircle stay) | npc_id, target_id (fall-back condition), detail |
 | `EVENT_POSTED` | Arbiter `PostEvent` (T18) | event, priority, target_id (source), detail: `id=...;dist=...;<free text>` |
 | `EVENT_ACCEPTED` | Arbiter (T18): the event becomes the active event | event, priority, target_id, detail: `id=...` |
 | `EVENT_QUEUED` | Arbiter (T18): the event loses to the active event and waits | event, priority, target_id, detail: `id=...;behind=<active event>;rule=...` |
@@ -103,6 +104,9 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `held` | `TOKEN_RELEASED` (T28) | Seconds the token was held |
 | `age` | `TOKEN_EXPIRED` (T28) | Seconds since the grant. Leases are checked only when someone requests a token on that target, so `age` can be above `T_lease` |
 | `reason` | `TOKEN_RELEASED`, `TOKEN_EXPIRED` (T28) | See section 3.2 |
+| `dist` | `STATE_CHANGE` > Attack, > WaitCircle from Chase, WaitCircle > Chase (T29) | Distance in cm from the NPC to its target when `MeleeCheck` decided (not the arbiter `dist` above, which is to the event source) |
+| `moves` | `STATE_CHANGE` leaving WaitCircle (T29) | Circle moves (`BTT_NextCirclePoint` successes) made in this WaitCircle stay; `0` when the NPC left before its first move |
+| `why`, `ratio`, `K`, `enemies`, `allies`, `health`, `H_low` | `NOTE` `fallback_due` (T29) | Fall-back condition: `why=outnumbered` (enemy-to-ally ratio within `EngageRadius` above `K`; the NPC itself counts as an ally) or `why=low_health` (health fraction below `H_low`). Logged only; the Fall back state comes in T51 |
 
 Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
 
@@ -142,8 +146,11 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `attack_done` | `STATE_CHANGE` | Attack > WaitCircle after a finished swing (T27) | yes |
 | `attack_interrupted` | `STATE_CHANGE` | Attack > WaitCircle when the swing montage was interrupted, for example by a hit (event column STAGGERED) (T27) | yes |
 | `cooldown_done;target=<id>` | `STATE_CHANGE` | WaitCircle > Attack after `AttackCooldown`, target still in `AttackRange` (T27). **Replaced by `token_granted;target=<id>` in T28**; only in logs before 1 Dec 2026 T28 | yes (before T28) |
-| `token_granted;target=<id>` | `STATE_CHANGE` | Chase > Attack or WaitCircle > Attack right after a `TOKEN_GRANTED` (T28; replaces `enemy_in_melee;target=` and `cooldown_done;target=`) | yes |
-| `no_token;target=<id>` | `STATE_CHANGE` | Chase > WaitCircle: in `AttackRange` but the token was refused; the NPC waits in the queue (T28) | not yet |
+| `token_granted;target=<id>` | `STATE_CHANGE` | Chase > Attack or WaitCircle > Attack right after a `TOKEN_GRANTED` (T28; replaces `enemy_in_melee;target=` and `cooldown_done;target=`). Since T29: `token_granted;target=<id>;dist=<cm>` from Chase (decided at `EngageRadius`), plus `;moves=n` from WaitCircle | yes |
+| `no_token;target=<id>` | `STATE_CHANGE` | Chase > WaitCircle: the token was refused; the NPC waits in the queue (T28, at `AttackRange`). Since T29 decided at `EngageRadius`, with `;dist=<cm>` | yes |
+| `cooldown;target=<id>;dist=<cm>` | `STATE_CHANGE` | Chase > WaitCircle within `EngageRadius` while `AttackCooldown` is still running (the NPC just swung and came back from Chase); no token request (T29) | not yet |
+| `approach_failed` | `STATE_CHANGE`, `TOKEN_RELEASED` | `BTT_AttackAbort`: the walk in to the target failed or ran out of the Time Limit (2.0 s in logs up to `DEV_Full_seed0_20261202-174458`, 3.0 s after); the token is released, then Attack > WaitCircle, and `AttackCooldown` starts (T29) | yes |
+| `fallback_due;why=outnumbered\|low_health;...` | `NOTE` | Fall-back condition met while in WaitCircle (T29, keys in 3.1); no state change | not yet |
 | `waiting_token` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared after Chase > WaitCircle `no_token` (T28) | not yet |
 | `state_refused` | `TOKEN_RELEASED` | Token released because `SetAIState` refused the change to Attack (T28) | not yet |
 | `attack_done`, `attack_interrupted` | `TOKEN_RELEASED` | Token released in `OnAttackDone`, just before Attack > WaitCircle (T28) | `attack_done` yes |
@@ -153,7 +160,7 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `holder_dead` | `TOKEN_EXPIRED` | The holder is invalid or dead at the next request; backup for a holder that did not go through `HandleDeath` (T28) | not yet |
 | `tokens_ready;lease=<s>;holders=0;max=n;leases=on\|off` | `NOTE` | `BPC_AttackTokens` Begin Play, one row per actor with the component (T28) | yes |
 | `test_Z;leases=on\|off` | `NOTE` | Test key Z in `Lvl_Core_Test`: toggles `UseLeases` on the player's component (T28) | not yet |
-| `target_left_range` | `STATE_CHANGE` | WaitCircle > Chase when the target is out of `AttackRange` (T27). Also logged after the target died, until T35 handles invalid targets | yes |
+| `target_left_range` | `STATE_CHANGE` | WaitCircle > Chase when the target is out of `AttackRange` (T27). Since T29 the limit is `EngageRadius` and the code is `target_left_range;dist=<cm>;moves=n`; the NPC keeps its place in the token queue. Also logged after the target died (with a small `dist`), until T35 handles invalid targets | yes |
 | `attacked;by=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate, Alert or Search > Chase on ATTACKED (T27) | yes |
 | `attack_started` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared after Chase > Attack (T27) | yes |
 | `no_attack` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared without an attack (`CanAttack` false) (T27) | yes |
@@ -204,9 +211,9 @@ As implemented in `tools/scoring/check_ailog.py`. `AttackCooldown` and `StaggerT
 
 The T27 plan's warning "DAMAGE for Player after the player's DEATH" is covered, more strictly, by the T24 error "No `DAMAGE` row after DEATH" (section 3.3).
 
-### 3.5 Attack-token checks for `check_ailog.py` (T28) — proposed, not yet in the script
+### 3.5 Attack-token checks in `check_ailog.py` (T28)
 
-These rules are written and tested against the DEV logs of 1 Dec 2026, but `tools/scoring/check_ailog.py` itself has **not** been updated yet (the proposed version is `check_ailog_T28_proposed.py` in the project library, t28/). Until it is, the script reports every `TOKEN_*` row as "unknown record". `max` and `lease` are read from the rows' own detail, never typed in the script. The rules apply only to files with at least one `TOKEN_*` row, so logs from before T28 still pass.
+As implemented in `tools/scoring/check_ailog.py` since T29 Sitting 1 (2 Dec 2026; before that the T28 version was only proposed). `max` and `lease` are read from the rows' own detail, never typed in the script. The rules apply only to files with at least one `TOKEN_*` row, so logs from before T28 still pass.
 
 | Rule | Result if broken |
 |---|---|
@@ -223,6 +230,22 @@ These rules are written and tested against the DEV logs of 1 Dec 2026, but `tool
 | Fairness: the largest `waited` per file, and NPCs denied but never granted afterwards | INFO only (`FairnessLimit` is not set until T40) |
 
 The T27 cooldown check also changes: a WaitCircle > Attack of an NPC that entered WaitCircle from Chase (`no_token`) and never attacked before has no Attack > WaitCircle to measure from, so it is skipped instead of being an error.
+
+### 3.6 Wait/circle checks for `check_ailog.py` (T29) — proposed, not yet in the script
+
+Written and tested against the DEV logs of 1 and 2 Dec 2026 (all pass); the proposed script is `check_ailog_T29_proposed.py` in the project library (t29/). `EngageRadius` and `AttackCooldown` are read from the NPC's `PARAMS` row. The rules apply only to files with at least one `STATE_CHANGE` > WaitCircle that has `dist=`, so older logs still pass. The proposed version also treats `TOKEN_RELEASED` `approach_failed` like `attack_done` in the T28 rules (no "lost its token" warning).
+
+| Rule | Result if broken |
+|---|---|
+| Chase > Attack and Chase > WaitCircle with `dist=`: dist at or below `EngageRadius` (+1 cm) | error |
+| WaitCircle > Chase `target_left_range`: dist above `EngageRadius`, except after the death of the NPC's target (`target=` of its last state row), which is counted as INFO | error |
+| Chase > WaitCircle `no_token`: a `TOKEN_DENIED` for that NPC at the same time_s, or the NPC is still waiting (its last DENIED is later than its last GRANTED) | error |
+| Chase > WaitCircle `cooldown`: less than `AttackCooldown` after the NPC's last Attack > WaitCircle | error |
+| Attack > WaitCircle `approach_failed`: right after (same time_s) `TOKEN_RELEASED` `approach_failed` for that NPC | error |
+| Circling: WaitCircle stays longer than `AttackCooldown` that left with `moves=0` | INFO only |
+| Fall-back condition: `NOTE` `fallback_due` rows per `why` | INFO only |
+
+The "Wait/circle transitions match the state table" requirement of T29 is covered by the T19 check (every pair is a row of `DT_AllowedTransitions`).
 
 ## 4. What the scoring needs from the log (for T40)
 

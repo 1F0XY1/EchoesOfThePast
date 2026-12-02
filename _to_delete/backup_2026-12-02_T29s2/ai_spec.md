@@ -1,0 +1,171 @@
+# AI specification
+
+**Version:** v1 (from the signed proposal)
+**Source:** *FYP_Proposal_Rashidbekov_Signed_Final*, Proposed Methodology, "NPC decision architecture" (p. 16). The two tables and the rules below are copied from that section. The parameter and event-type lists come from issue T05.
+**Decision framework:** Behavior Tree (decision 001, `docs/decisions/001_decision_framework_final.docx`, T08).
+
+Change log (newest first; one dated line per change):
+
+- 2026-12-01: attack tokens with leases (T28), section 3 "Implemented in T28".
+- 2026-12-01: NPC attack, hits, stagger and death through the arbiter (T27). Extra parameters `AttackCooldown` and `StaggerTime` (section 4). Missing T20 notes added (section 3) and `R_search` listed (section 4).
+- 2026-11-30: weapon trace, damage and death (T24).
+- 2026-11-29: defender states part 1 and transition guard (T19). Investigate can now return to Hold post (new row `Investigate_HoldPost`); `T_investigate` meaning updated to match. `R_alarm` for ALARM is to be confirmed.
+- 2026-11-26: event arbiter v1 (T18).
+- 2026-11-25: AI event log format (T21), see docs/eval/ai_log_format.md.
+- 2026-11-23: start values and data tables (T17).
+- 2026-11-22: Split "Patrol / hold post" into Patrol and Hold post, and gave Regroup its own row (decision by Bekhan, T15). This differs from the proposal table, which combines them.
+- 2026-11-22: v1 created from the signed proposal.
+
+---
+
+## 1. NPC states and transition conditions
+
+Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in pilot runs and frozen before testing.
+
+| State | Entered when | Left when (next state) |
+|---|---|---|
+| Patrol | Default for NPCs with a patrol route; search timed out | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
+| Hold post | Default for NPCs with an assigned post; assigned position reached (from Alert); fall-back point reached; regroup finished | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
+| Investigate | Hearing stimulus and no enemy in sight | Enemy seen (Chase); alarm (Alert); nothing found within `T_investigate` (Patrol, or Hold post for an NPC with a post) |
+| Alert | Alarm event or ally death within `R_alarm` | Enemy seen (Chase); assigned position reached (Hold post) |
+| Chase | Valid enemy perceived by sight | Within engage radius: token held (Attack) or not (Wait/circle); sight lost longer than `T_lose` (Search) |
+| Wait / circle | Within engage radius without a token | Token granted (Attack); target leaves radius (Chase); outnumbered (Fall back) |
+| Attack | Attack token granted | Attack finished or interrupted; token released (Wait/circle) |
+| Search | Sight lost longer than `T_lose` | Enemy re-sighted (Chase); `T_search` expires (Patrol) |
+| Fall back | Local enemy-to-ally ratio above `K`, or health below `H_low` | No longer outnumbered (Chase); fall-back point reached (Hold post) |
+| Follow objective (allies) | Objective set by game flow (gate opens, squad split) | Enemy seen (Chase); objective reached (Regroup) |
+| Regroup (allies) | Objective reached | Enemy seen (Chase); squad gathered at the regroup point (Hold post). "Gathered" is defined in T49 |
+| Dead | Health reaches zero | Final; token and reservations released |
+
+## 2. Event priorities and arbitration rules
+
+| Priority | Event class | Arbitration rule |
+|---|---|---|
+| 1 (highest) | Death, stagger or hit reaction | Always pre-empts; the current action is aborted through the recovery protocol |
+| 2 | Direct threat (attacked, enemy within melee range) | Pre-empts levels 3–6 unless the NPC is inside a commitment window |
+| 3 | Enemy sighted; current target invalid (dead, replaced, unreachable) | Re-target or re-evaluate; an invalid target ends the current action at the end of its commitment window |
+| 4 | Group and objective events (alarm, ally death, gate opened, squad order) | Update shared knowledge; change state only if the NPC is not engaged with a valid target |
+| 5 | Noise heard | Acted on only if no event of priority 1–4 is active |
+| 6 (lowest) | Routine (patrol timer, periodic re-evaluation) | Runs only when nothing else is active |
+
+## 3. Rules
+
+- **Commitment windows:** an attack swing or parry can be interrupted only by priority 1; other events are queued and evaluated when the window ends.
+- **Hysteresis:** a state is held for at least a minimum dwell time (`T_dwell`) before switching to an event of equal or lower priority.
+- **Ties and staleness:** equal priorities are resolved by the most recent, then the nearest, source; queued events older than a staleness limit (`T_stale`) are discarded.
+  Implemented in T18: an event that ties on time and distance with another is decided by posting order. Staleness is measured from the moment the event is posted and applies to queued events only; the active event is kept until it is replaced or cleared. Pre-empted events are discarded.
+- **Implemented in T19 (states Patrol, Hold post, Investigate, Alert):**
+  - All state changes go through `SetAIState` on the controller. Its guard is `DT_AllowedTransitions`; a refused change is logged as `ILLEGAL_TRANSITION` and leaves state, timer and Blackboard unchanged.
+  - The spawn state is Patrol for an NPC with a patrol route, otherwise Hold post (the NPC's placement location and rotation are its post). It is logged as `STATE_INIT`.
+  - `R_alarm` applies to both ALARM and ALLY_DIED. **To be confirmed** (open question 3 in the T19 plan): T19 is built this way, but the decision is not yet confirmed.
+  - The priority 4 rule "change state only if the NPC is not engaged with a valid target" is checked in the state logic, not in the arbiter.
+  - A state clears its event only after it has changed state. Events the states do not handle yet stay active and are logged once as a `NOTE`.
+  - The arbiter's `PostEvent` decides "accepted" with an `IsPending` check, so an event accepted and cleared in the same evaluation is not also logged as queued.
+- **Implemented in T24 (weapon trace, damage and death):**
+  - Damage goes through the engine's **Apply Damage** / **Event AnyDamage** into `BPC_Health` (`ReceiveDamage`), which logs `DAMAGE` and, at zero health, `DEATH` (see `docs/eval/ai_log_format.md`).
+  - `BPC_MeleeTrace` runs a sphere trace that follows a bone or socket of the weapon while the `ANS_WeaponTrace` notify state is active. Each actor is hit at most once per swing, and only enemies (`IsEnemy`) are damaged.
+  - Dead in T24: `SetAIState(Dead)`, stop movement and the behavior tree, reset the arbiter (`EVENT_CLEARED` with `reset;reason=dead`), and no more perception.
+  - `HIT` is not posted yet; that comes in T27.
+  - Posting `ALLY_DIED` on death to living NPCs of the same faction (filtered by `R_alarm` when it arrives) is **pending** (open question 7 in the T24 plan).
+- **Implemented in T20 (Chase and Search):**
+  - ENEMY_SEEN moves Patrol, Hold post, Investigate and Alert to Chase (`enemy_seen;target=`), and Search back to Chase (`enemy_resighted;target=`). The target goes to the Blackboard key `TargetActor`.
+  - Chase becomes Search when the target has been out of sight for `T_lose` (`sight_lost`). The check runs 0.2 s after a SIGHT_LOST of the target (`CheckTargetSight`), so the change comes about `T_lose` + 0.2 s after the loss. If another enemy is in sight at that moment, ENEMY_SEEN is posted for it instead (`retarget`).
+  - Search visits random reachable points within `R_search` of the last known location and returns to the home state after `T_search` (`search_timeout`); the ENEMY_SEEN of the chase is then cleared (`search_done`).
+  - One `HasSight` flag per NPC; a sighting of a non-target while the target is still seen does not change the target. Per-target sight is T35.
+- **Implemented in T27 (attack, hits, stagger, death through the arbiter):**
+  - **Attack without tokens until T28:** an NPC in Chase attacks when the target is within `AttackRange`, alive, the NPC is not staggered and `AttackCooldown` has passed. A 0.1 s check posts ENEMY_IN_MELEE once when the target enters `AttackRange`. Chase walks up to melee distance (Move To radius 50, temporary until T29). With several defenders all of them attack at once until T28 adds tokens.
+  - **Cooldown in WaitCircle until T29:** after a swing (or an interrupted swing) the NPC goes Attack > WaitCircle, stands and faces the target, and goes back to Attack after `AttackCooldown` if the target is still in range, or to Chase if it has left. Circling comes with T29.
+  - **No attacks on a dead target:** `CanAttack` is false when the target's `BPC_Health` is dead. Full target validity and re-targeting stay with T35.
+  - **HIT vs STAGGERED:** one event per non-lethal hit: STAGGERED if the NPC was in Attack (the hit interrupts its swing), otherwise HIT. Both play the hit reaction, stop movement, and block attacks for `StaggerTime`; the event is cleared when the stagger ends.
+  - **ATTACKED queued behind the hit:** ATTACKED (priority 2) is posted after the HIT/STAGGERED (priority 1) and waits in the queue until the stagger ends (`T_stale` is longer than `StaggerTime`). An NPC that is not engaged then goes to Chase towards the attacker (`attacked;by=`); if it never sees the attacker, Chase becomes Search after `T_lose`. An engaged NPC clears it (`engaged`).
+  - **DIED through the arbiter:** on death `BPC_Health.OnDeath` posts DIED (priority 1, always wins); its handler calls `HandleDeath`. If the arbiter refused DIED, `HandleDeath` is called directly (death never waits). A lethal hit posts only DIED. `HandleDeath` also stops the stagger and melee-check timers, clears the stagger flag and focus. The dead body's capsule (from the death montage) and its ragdoll mesh ignore pawns.
+  - The NPCs have no `AIPerceptionStimuliSource` component; they are sight sources through the engine's automatic pawn registration, so a dead NPC is not unregistered. This is a T35 question.
+  - Hit reaction animation: a generic stand-in from the template's Rifle set [F].
+- **Implemented in T28 (attack tokens with leases):**
+  - **Tokens per target:** every possible target (the player, and `BP_NPCBase` with its children) has a `BPC_AttackTokens` component. Its number of tokens is `MaxAttackers` from the `DT_AIParams` row named by the component's `ParamsRole` (default `Defender` for every target for now; the player has no row of its own). An NPC enters Attack only with a token on its target.
+  - **Where the decision is made:** still at `AttackRange` through ENEMY_IN_MELEE (T27), not at `EngageRadius` as in section 1. Moving the decision out to `EngageRadius` is T29.
+  - **First come, first served:** a refused NPC joins the target's queue. A free token goes only to the first NPCs in the queue ("ahead < free"), so an NPC that just released cannot win the token back ahead of one that has been waiting.
+  - **Leases:** each token has a lease of `T_lease`. Leases are checked when anyone asks for a token on that target; a lease older than `T_lease`, or a holder that is invalid or dead, is taken back (`TOKEN_EXPIRED`).
+  - **Queue timeout:** a waiting NPC that has not asked again for `T_lease` seconds loses its place silently (reuses `T_lease`, no new parameter).
+  - **Release:** on the end of a swing and on an interrupted swing (`OnAttackDone`, before Attack > WaitCircle), on the holder's death (`HandleDeath`), and for all holders when the target dies (the queue is emptied too). An NPC that leaves WaitCircle for Chase, or dies, also leaves the queue.
+  - **`UseLeases` switch** on the component (default on). Off: no lease expiry, no dead-holder pruning and no release on the holder's death (release at the end of a swing still works). For the naive version (T36), which decides finally.
+  - **Waiting until T29:** NPCs without a token stand in WaitCircle facing the target at melee distance and ask again every 0.1 s (the T27 melee check); only the first refusal is logged. No `TokenRetry` parameter. Circling and keeping a distance are T29.
+  - A token that expires while its holder is still swinging only gives a check-script warning in T28; stopping the swing belongs to T33/T34.
+- **Recovery protocol for interrupted actions:**
+  1. Cancel the move request.
+  2. Blend out the montage.
+  3. Release the attack token and reservations.
+  4. Clear action-specific Blackboard data.
+  5. Log the interruption.
+  6. Re-evaluate from the top.
+- **Watchdogs:**
+  - No progress towards the destination for `T_stuck` triggers repath, then an alternative destination, then fall back.
+  - Attack-token leases expire after `T_lease` or on the holder's death.
+  - Target validity is checked on every re-evaluation.
+- **Replanning triggers:** a higher-priority event, an invalid target, a navigation failure, an objective change from game flow, a token being granted or revoked, and a low-frequency periodic re-evaluation.
+
+## 4. Parameters
+
+Start values from issue #99, not results; tuned in T42, frozen in T76. They are copied from the Defender row of `docs/design/Tables/DT_AIParams.csv` (Ally and Commander are copies of Defender for now). The CSV is the source of truth: if the two disagree, the CSV wins.
+
+| Parameter | Meaning | Start value | Frozen value |
+|---|---|---|---|
+| `T_investigate` | Time to investigate a noise before returning to the home state (Patrol, or Hold post for an NPC with a post) | 6.0 s | set in T76 |
+| `R_alarm` | Radius within which an alarm or ally death triggers Alert | 3000.0 cm | set in T76 |
+| `T_lose` | Time without sight before Chase becomes Search | 3.0 s | set in T76 |
+| `T_search` | Time spent searching before returning to Patrol | 8.0 s | set in T76 |
+| `K` | Local enemy-to-ally ratio above which the NPC falls back | 2.0 | set in T76 |
+| `H_low` | Health fraction below which the NPC falls back | 0.25 | set in T76 |
+| `T_dwell` | Minimum time in a state (hysteresis) | 0.5 s | set in T76 |
+| `T_stale` | Age after which a queued event is discarded | 2.0 s | set in T76 |
+| `T_stuck` | Time without navigation progress before the stuck watchdog fires | 3.0 s | set in T76 |
+| `T_lease` | Attack-token lease length | 4.0 s | set in T76 |
+| Engage radius (`EngageRadius`) | Distance at which Chase becomes Attack or Wait/circle | 500.0 cm | set in T76 |
+| Attack range (`AttackRange`) | Distance at which an attack can be made | 180.0 cm | set in T76 |
+| Reaction limit (`ReactionLimit`) | Maximum time from first sight to Chase (scenario 1) | set in T40 | set in T76 |
+| Fairness limit (`FairnessLimit`) | Maximum time a waiting NPC waits for a token (scenario 5) | set in T40 | set in T76 |
+| Max simultaneous attackers (`MaxAttackers`) | Number of attack tokens per target | 2 | set in T76 |
+| `R_search` | Radius around the last known location in which Search picks points (T20). Not in the proposal's parameter list | 600.0 cm | set in T76 |
+| `AttackCooldown` | Minimum time between two attacks of one NPC (T27). Not in the proposal's parameter list | 1.2 s | set in T76 |
+| `StaggerTime` | Time an NPC is staggered by a non-lethal hit, with no attacks (T27). Not in the proposal's parameter list | 0.4 s | set in T76 |
+
+### Perception values
+
+Set on the AIPerception component of `BP_AIC_Base`; recorded here, not in `DT_AIParams`. Blueprints in UE 5.8 offer only Get nodes for these sense-config values (no Set node), so the table cannot drive them at runtime (T17 step 1, outcome A, checked 23 Nov 2026). Values copied from the component on 23 Nov 2026.
+
+| Setting | Value |
+|---|---|
+| Sight Radius | 2500 cm |
+| Lose Sight Radius | 3000 cm |
+| Peripheral Vision Half Angle Degrees | 60 |
+| Sight Max Age | 5 s |
+| Hearing Range | 1500 cm |
+| Hearing Max Age | 5 s |
+
+## 5. Event types
+
+Priority follows the event classes in section 2.
+
+Row names in DT_EventPriority equal the E_AIEvent display names; E_AIEvent starts with None, which has no row.
+
+| Event type | Priority |
+|---|---|
+| `DIED` | 1 |
+| `STAGGERED` | 1 |
+| `HIT` | 1 |
+| `ATTACKED` | 2 |
+| `ENEMY_IN_MELEE` | 2 |
+| `ENEMY_SEEN` | 3 |
+| `TARGET_INVALID` | 3 |
+| `ALARM` | 4 |
+| `ALLY_DIED` | 4 |
+| `GATE_OPENED` | 4 |
+| `SQUAD_ORDER` | 4 |
+| `NOISE` | 5 |
+| `PATROL_TIMER` | 6 |
+| `PERIODIC` | 6 |
+
+## 6. Open points (for Bekhan to decide)
+
+- ~~State list~~: decided 22 Nov 2026. HoldPost and Regroup are separate states (see section 1).
+- ~~Parameter names~~: Decided 23 Nov 2026: follow T05 (`K`, no `TokenRetry`); `TokenRetry` may be added in T28.
