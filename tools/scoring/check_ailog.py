@@ -96,6 +96,8 @@ for the NPC's own lease. The stale-token rule measures a lease from its last
 GRANTED or RENEWED row; TOKEN_RENEWED for an NPC that holds no token is an
 error. The longest hold (GRANTED to RELEASED/EXPIRED, with its renewals) is
 printed as INFO; nothing is judged.
+Combat-feel checks (T28a burst sizes, T28c engaged NPC, T31 committed attacks,
+attack queue; combat_feel_checks below, rule list in ai_log_format.md 3.7).
 T29: TOKEN_RELEASED reason=approach_failed (Attack gave the token back because
 the walk in failed) counts like attack_done: Attack > WaitCircle approach_failed
 follows it at the same time_s.
@@ -421,6 +423,7 @@ def check(path, events, states, allowed, tol=0.001):
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
     token_checks(rows, errors, warnings, counts, tol)
     circle_checks(rows, params, errors, counts, tol)
+    combat_feel_checks(rows, params, errors, warnings, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -686,6 +689,145 @@ def circle_checks(rows, params, errors, counts, tol):
                                f"the target's DEATH (not range-checked)")
     if fallback:
         counts["notes"].append("fall-back condition: " + ", ".join(f"why={k}: {v}" for k, v in sorted(fallback.items())))
+
+
+def combat_feel_checks(rows, params, errors, warnings, counts, tol):
+    """Task A-C, T29b, T31 (early) and attack-queue checks, on the rows in file
+    order (line = index + 2). Each rule only fires on rows that the newer build
+    writes (end=, ENGAGED, QUEUE_POS, ...), so older logs still pass. Limits
+    (BurstPattern, EngageExtraBursts) are read from the NPC's PARAMS row; no
+    evaluation threshold is set here (T40)."""
+    state = {}  # npc_id -> last state
+    died = {}  # npc_id -> time_s of its DEATH row
+    damage_at = {}  # (npc_id, time_s rounded) -> causer, from DAMAGE rows
+    engaged = {}  # target_id -> (npc_id, ENGAGED first time_s)
+    extra = {}  # npc_id -> engaged_extra renewals in its current Attack stay
+    queue = {}  # npc_id -> last QUEUE_POS pos
+    hit_accepted = {}  # npc_id -> (event id, time_s, line) of a HIT accepted while in Attack
+    not_first, grants_with_queue = 0, 0
+    exits, settles, shuffles, prefr = 0, 0, 0, {}
+    seen = False
+    # Committed-attack rules only for logs of the T31 build (they write QUEUE_POS
+    # or EVENT_CLEARED reason=committed); older logs staggered NPCs in Attack.
+    t31 = any(r["record"] == "QUEUE_POS" or (r["record"] == "EVENT_CLEARED" and "reason=committed" in (r["detail"] or ""))
+              for r in rows)
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        rec, npc, tgt = r["record"], r["npc_id"], r["target_id"]
+        detail = parse_detail(r["detail"] or "")
+        if rec == "DEATH" and npc:
+            died[npc] = t
+            queue.pop(npc, None)
+        elif rec == "DAMAGE" and npc:
+            damage_at[(npc, round(t, 3))] = tgt
+        elif rec in ("STATE_INIT", "STATE_CHANGE") and npc:
+            frm, to = r["from_state"], r["to_state"]
+            if to == "Attack":
+                extra[npc] = 0
+            if rec == "STATE_CHANGE" and frm == "Attack" and "end" in detail:
+                seen = True
+                hits, burst = num(detail, "hits"), num(detail, "burst")
+                end = detail.get("end", "")
+                pr = params.get(npc, {})
+                pattern = [p for p in (pr.get("BurstPattern", "") or "").split("|") if p]
+                # the first burst build wrote BurstPattern with commas, which the logger turned
+                # into ';' (PARAMS then has bare digit keys); skip the bound for those logs
+                legacy = any(k.isdigit() for k in pr)
+                top = max((float(p) for p in pattern), default=None) if pattern and not legacy else None
+                if hits is None or burst is None:
+                    errors.append(f"{where}: {npc} Attack > {to} with end= but no numeric hits/burst")
+                else:
+                    if hits > burst:
+                        errors.append(f"{where}: {npc} burst has hits={hits:g} above burst={burst:g}")
+                    if end == "done" and hits < 1:
+                        errors.append(f"{where}: {npc} burst end=done with hits={hits:g}")
+                    if top is not None and burst > top:
+                        errors.append(f"{where}: {npc} burst={burst:g} above the largest BurstPattern value {top:g}")
+                if t31 and detail.get("reason") == "attack_interrupted":
+                    warnings.append(f"{where}: {npc} attack_interrupted although attacks are committed (T31); "
+                                    f"end={end}")
+            if rec == "STATE_CHANGE" and frm == "WaitCircle" and "settles" in detail:
+                exits += 1
+                settles += int(num(detail, "settles") or 0)
+                shuffles += int(num(detail, "shuffles") or 0)
+                if num(detail, "prefr") is not None:
+                    prefr.setdefault(npc, set()).add(num(detail, "prefr"))
+            state[npc] = to
+            continue
+        elif t31 and rec == "EVENT_ACCEPTED" and npc and r["event"] in ("HIT", "STAGGERED") and state.get(npc) == "Attack":
+            if r["event"] == "STAGGERED":
+                errors.append(f"{where}: {npc} STAGGERED while in Attack (attacks are committed, T31)")
+            else:
+                hit_accepted[npc] = (detail.get("id"), t, i)
+        elif rec == "EVENT_CLEARED" and npc in hit_accepted:
+            hid, ht, hl = hit_accepted[npc]
+            if detail.get("id") == hid:
+                if detail.get("reason") != "committed" or abs(t - ht) > tol:
+                    errors.append(f"line {hl}: {npc} HIT in Attack not cleared as committed at the same time_s "
+                                  f"(got reason={detail.get('reason')} at line {i})")
+                hit_accepted.pop(npc)
+        elif rec == "ENGAGED":
+            seen = True
+            causer = damage_at.get((npc, round(t, 3)))
+            if causer != "Player":
+                errors.append(f"{where}: ENGAGED {npc} without a DAMAGE by Player at the same time_s")
+            cur = engaged.get(tgt)
+            if cur and cur[0] != npc:
+                errors.append(f"{where}: ENGAGED {npc} while {cur[0]} is still engaged on {tgt} "
+                              f"(needs ENGAGE_END replaced first)")
+            if not cur or cur[0] != npc:
+                engaged[tgt] = (npc, t)
+        elif rec == "ENGAGE_END":
+            cur = engaged.get(tgt)
+            if not cur or cur[0] != npc:
+                errors.append(f"{where}: ENGAGE_END {npc}, which is not the engaged NPC on {tgt}")
+            else:
+                emax = param(params, npc, "EngageMax")
+                if emax is not None and t - cur[1] > emax + 1.0 + tol:
+                    # ENGAGE_END is written when the token system next runs, so it can come a little late
+                    warnings.append(f"{where}: {npc} engaged {t - cur[1]:.2f} s, more than EngageMax {emax:g} "
+                                    f"plus 1 s check delay")
+                engaged.pop(tgt, None)
+        elif rec == "TOKEN_GRANTED" and npc:
+            if detail.get("prio") == "engaged":
+                cur = engaged.get(tgt)
+                if not cur or cur[0] != npc:
+                    errors.append(f"{where}: prio=engaged for {npc}, which is not the engaged NPC on {tgt}")
+            waiting = {n: p for n, p in queue.items() if p > 0}
+            if waiting and npc in waiting:
+                grants_with_queue += 1
+                if waiting[npc] != min(waiting.values()):
+                    not_first += 1
+            queue.pop(npc, None)
+        elif rec == "TOKEN_RENEWED" and npc and detail.get("reason") == "engaged_extra":
+            extra[npc] = extra.get(npc, 0) + 1
+            cap = param(params, npc, "EngageExtraBursts")
+            if cap is not None and extra[npc] > cap:
+                errors.append(f"{where}: {npc} {extra[npc]} engaged_extra renewals in one Attack, "
+                              f"more than EngageExtraBursts {cap:g}")
+        elif rec == "QUEUE_POS" and npc:
+            seen = True
+            pos = num(detail, "pos")
+            if pos is None or pos < 0:
+                errors.append(f"{where}: QUEUE_POS for {npc} without pos >= 0")
+            if npc in died and t > died[npc] + tol:
+                errors.append(f"{where}: QUEUE_POS for {npc} after its DEATH")
+            elif pos is not None:
+                queue[npc] = int(pos)
+    for npc, (hid, ht, hl) in hit_accepted.items():
+        errors.append(f"line {hl}: {npc} HIT in Attack never cleared")
+    if seen:
+        if grants_with_queue:
+            counts["notes"].append(f"queue: {not_first} of {grants_with_queue} grants to a queued NPC went to one "
+                                   f"that was not number 1 at that moment")
+        if exits:
+            spread = ", ".join(f"{n} {min(v):g}-{max(v):g}" for n, v in sorted(prefr.items()))
+            counts["notes"].append(f"circling: {exits} WaitCircle exits, settles={settles}, shuffles={shuffles}"
+                                   + (f"; prefr by NPC (cm): {spread}" if spread else ""))
 
 
 def main():

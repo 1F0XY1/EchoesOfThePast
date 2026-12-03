@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-03: combat feel (T29a, T29b, T28c, T31 early, attack queue; task D): records `ENGAGED`, `ENGAGE_END`, `QUEUE_POS` (section 3); keys `settles`, `shuffles`, `prefr`, `bear`, `extra`, `prio`, `pos`, `ready_slot`, `until`, `first` (3.1); codes `committed`, `engaged_extra`, `player_hit`, engage end reasons and burst `end` values (3.2); checks in 3.7; 3.6 is in the script; SC4 and SC5 rows updated (section 4). New `PARAMS` keys for T29b, T28c and the queue.
 - 2026-12-02: attack bursts (T28a, task B): record `TOKEN_RENEWED` (section 3); `held` now counts from the last grant or renewal; `attack_done`/`attack_interrupted` carry `hits`, `burst`, `end` (3.2); new `PARAMS` keys `CircleHoldTime`, `CircleShuffleDeg`, `CircleBandTol` (T29a), `BurstPattern` (values separated by `|`), `BurstGap`, `BurstReach`; leaving WaitCircle adds `settles`, `shuffles` (T29a).
 - 2026-12-02: wait/circle (T29): NOTE `fallback_due` (section 3); keys `dist`, `moves` and the fall-back keys (3.1); reason codes `cooldown;target=`, `approach_failed`, `fallback_due`, and `dist`/`moves` on `token_granted`, `no_token`, `target_left_range`, decided at `EngageRadius` (3.2); token checks now in the script (3.5); proposed T29 checks (3.6). New `PARAMS` keys `CircleRadiusMin`, `CircleRadiusMax`, `CircleStepDeg`, `CircleSpacing`, `CircleSpeed`.
 - 2026-12-01: attack tokens (T28): records `TOKEN_GRANTED`, `TOKEN_DENIED`, `TOKEN_RELEASED`, `TOKEN_EXPIRED` added (section 3); token detail keys (3.1); token reason codes, `token_granted;target=` replaces `cooldown_done;target=` and `enemy_in_melee;target=` (3.2); proposed token checks (3.5, not yet in `check_ailog.py`); SC4 and SC5 name the TOKEN records (section 4).
@@ -73,6 +74,9 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `TOKEN_RELEASED` | `BPC_AttackTokens.ReleaseToken` (T28): end of a swing, interruption, the holder's death, or the target's death | npc_id, role = the holder, target_id = the target, detail: `reason=<code>;held=<s>;holders=n;max=n;leases=on\|off` |
 | `TOKEN_EXPIRED` | `BPC_AttackTokens.PruneLeases` (T28), run at every request: a lease older than `T_lease`, or a holder that is gone | npc_id, role = the holder (empty if the actor was destroyed), target_id = the target, detail: `reason=lease\|holder_dead;age=<s>;holders=n;max=n;leases=on\|off` |
 | `TOKEN_RENEWED` | `BPC_AttackTokens.RenewLease` (T28a), called by `BP_AIC_Base.RenewMyToken` at the start of every swing of a burst: the holder's lease starts again | npc_id, role = the holder, target_id = the target, detail: `reason=hit;hit=<n>;age=<s since last grant or renewal>;holders=n;max=n;leases=on\|off` |
+| `ENGAGED` | `BPC_AttackTokens.SetEngaged` on the target (T28c), called from `BP_AIC_Base.MarkEngagedBy` when the player's hit damages a living NPC | npc_id = the engaged NPC, target_id = the target, detail: `reason=player_hit;until=<game s>;first=<game s>;prio=on\|off`. Every hit writes a row (a refresh keeps `first`) |
+| `ENGAGE_END` | `BPC_AttackTokens.EndEngaged` (T28c), from `CheckEngaged` (run at every token request) or `SetEngaged` | npc_id = the NPC that stops being engaged, target_id = the target, detail: `reason=timeout\|max\|dead\|left_range\|replaced;held=<s>`. Because it is checked at the next request it can come a little after `until` |
+| `QUEUE_POS` | `BP_AIC_Base.UpdateQueue` (attack queue), from `MeleeCheck` while in WaitCircle, only when the NPC's place changes | npc_id, role = the NPC, target_id = the target, detail: `pos=<n>;ready_slot=0\|1`; `pos` counts from 1 (1 = next to attack), `pos=0` = not in the queue (no request yet, or in `AttackCooldown`); `ready_slot=1` for places up to `ReadyCount` |
 
 The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
 
@@ -108,6 +112,14 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `reason` | `TOKEN_RELEASED`, `TOKEN_EXPIRED` (T28) | See section 3.2 |
 | `dist` | `STATE_CHANGE` > Attack, > WaitCircle from Chase, WaitCircle > Chase (T29) | Distance in cm from the NPC to its target when `MeleeCheck` decided (not the arbiter `dist` above, which is to the event source) |
 | `moves` | `STATE_CHANGE` leaving WaitCircle (T29) | Circle moves (`BTT_NextCirclePoint` successes) made in this WaitCircle stay; `0` when the NPC left before its first move |
+| `settles`, `shuffles` | `STATE_CHANGE` leaving WaitCircle (T29a) | Settles and side steps in this WaitCircle stay; `moves` = settles + shuffles |
+| `prefr`, `bear` | `STATE_CHANGE` leaving WaitCircle (T29b) | The NPC's preferred radius (cm) and preferred side (degrees from where the target faces) in this stay |
+| `hits`, `burst`, `end`, `extra` | `STATE_CHANGE` Attack > WaitCircle and `TOKEN_RELEASED` `attack_done`/`attack_interrupted` (T28a, T28c) | Swings started in the last burst, its planned length, why it ended (`done`, `target_out`, `target_dead`, `token_lost`, `state_left`, `interrupted`) and how many extra bursts the engaged NPC made. After an extra burst `hits` and `burst` describe that last burst only |
+| `hit`, `age` | `TOKEN_RENEWED` (T28b) | Swing number in the burst (`0` for an `engaged_extra` renewal) and seconds since the last grant or renewal |
+| `prio` | `TOKEN_GRANTED` (T28c) | `engaged` when the grant went to the engaged NPC at the front of the queue, else `queue` |
+| `until`, `first` | `ENGAGED` (T28c) | Game time when the engagement ends unless refreshed, and game time of the first hit of this engagement |
+| `held` | `ENGAGE_END` (T28c) | Seconds from the first hit to the end of the engagement |
+| `pos`, `ready_slot` | `QUEUE_POS` (attack queue) | See section 3 |
 | `why`, `ratio`, `K`, `enemies`, `allies`, `health`, `H_low` | `NOTE` `fallback_due` (T29) | Fall-back condition: `why=outnumbered` (enemy-to-ally ratio within `EngageRadius` above `K`; the NPC itself counts as an ally) or `why=low_health` (health fraction below `H_low`). Logged only; the Fall back state comes in T51 |
 
 Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
@@ -170,6 +182,10 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `engaged` (ATTACKED) | `EVENT_CLEARED` | ATTACKED while the NPC is in Chase, WaitCircle or Attack; no state change (T27; re-targeting is T35) | yes |
 | `attacked_done` | `EVENT_CLEARED` | ATTACKED cleared after > Chase (T27) | yes |
 | `ignored` | `EVENT_CLEARED` | ATTACKED in a state that does not react to it (T27) | not yet |
+| `committed` | `EVENT_CLEARED` | HIT on an NPC in Attack, cleared at once: no stagger, no release (T31, done early) | yes (3 Dec) |
+| `hit`, `engaged_extra` | `TOKEN_RENEWED` | Lease renewed at the start of a swing, or for the engaged NPC's extra burst (T28b, T28c) | yes (3 Dec) |
+| `player_hit` | `ENGAGED` | A player hit made the NPC the engaged one (T28c) | yes (3 Dec) |
+| `timeout`, `max`, `dead`, `left_range`, `replaced` | `ENGAGE_END` | Engagement ended: `EngageTime` passed, `EngageMax` reached, the NPC died, it is beyond `EngageRadius`, or the player hit another NPC (T28c) | `timeout`, `replaced` yes (3 Dec) |
 
 `ALLY_DIED` posting on death (to living NPCs of the same faction, filtered by `R_alarm` on arrival) is **pending** (open question 7 in the T24 plan): nothing in the repo shows it was adopted, so no `EVENT_POSTED` free text (such as `ally_died`) is documented for it yet.
 
@@ -233,9 +249,9 @@ As implemented in `tools/scoring/check_ailog.py` since T29 Sitting 1 (2 Dec 2026
 
 The T27 cooldown check also changes: a WaitCircle > Attack of an NPC that entered WaitCircle from Chase (`no_token`) and never attacked before has no Attack > WaitCircle to measure from, so it is skipped instead of being an error.
 
-### 3.6 Wait/circle checks for `check_ailog.py` (T29) — proposed, not yet in the script
+### 3.6 Wait/circle checks in `check_ailog.py` (T29)
 
-Written and tested against the DEV logs of 1 and 2 Dec 2026 (all pass); the proposed script is `check_ailog_T29_proposed.py` in the project library (t29/). `EngageRadius` and `AttackCooldown` are read from the NPC's `PARAMS` row. The rules apply only to files with at least one `STATE_CHANGE` > WaitCircle that has `dist=`, so older logs still pass. The proposed version also treats `TOKEN_RELEASED` `approach_failed` like `attack_done` in the T28 rules (no "lost its token" warning).
+Written and tested against the DEV logs of 1 and 2 Dec 2026 (all pass); first delivered as `check_ailog_T29_proposed.py` (project library, t29/) and now part of `check_ailog.py`. `EngageRadius` and `AttackCooldown` are read from the NPC's `PARAMS` row. The rules apply only to files with at least one `STATE_CHANGE` > WaitCircle that has `dist=`, so older logs still pass. The proposed version also treats `TOKEN_RELEASED` `approach_failed` like `attack_done` in the T28 rules (no "lost its token" warning).
 
 | Rule | Result if broken |
 |---|---|
@@ -249,6 +265,26 @@ Written and tested against the DEV logs of 1 and 2 Dec 2026 (all pass); the prop
 
 The "Wait/circle transitions match the state table" requirement of T29 is covered by the T19 check (every pair is a row of `DT_AllowedTransitions`).
 
+### 3.7 Combat-feel checks in `check_ailog.py` (T28a to T31 and the attack queue, 3 Dec 2026)
+
+Limits are read from the NPC's `PARAMS` row (`BurstPattern`, `EngageMax`, `EngageExtraBursts`); no evaluation threshold is set here (T40). Each rule only fires on rows the newer build writes, so older logs still pass. The committed-attack rules apply only to files of the T31 build (files with `QUEUE_POS` or `EVENT_CLEARED` `committed`).
+
+| Rule | Result if broken |
+|---|---|
+| Attack > WaitCircle with `end=`: numeric `hits` and `burst`, `hits` at most `burst`, `hits` at least 1 when `end=done`, `burst` at most the largest `BurstPattern` value (not checked for the first burst logs, whose `PARAMS` wrote the pattern with commas) | error |
+| Lease with renewal: the stale-token rule (3.5) measures a lease from its last `TOKEN_GRANTED` or `TOKEN_RENEWED`; `TOKEN_RENEWED` for an NPC that holds no token | error |
+| Longest hold per file (grant to release, with the number of renewals) | INFO only |
+| T31 build: `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` | warning |
+| T31 build: an `EVENT_ACCEPTED` STAGGERED for an NPC in Attack | error |
+| T31 build: an `EVENT_ACCEPTED` HIT for an NPC in Attack not followed by `EVENT_CLEARED` `committed` with the same id at the same time_s | error |
+| `ENGAGED` without a `DAMAGE` by `Player` on that NPC at the same time_s | error |
+| `ENGAGED` for a second NPC on a target before `ENGAGE_END` of the first; `ENGAGE_END` for an NPC that is not the engaged one | error |
+| Engagement longer than `EngageMax` plus 1 s (the end is detected at the next token request) | warning |
+| `TOKEN_GRANTED` `prio=engaged` for an NPC that is not engaged on that target | error |
+| More `engaged_extra` renewals in one Attack than `EngageExtraBursts` | error |
+| `QUEUE_POS` without `pos` at or above 0, or for an NPC after its `DEATH` | error |
+| Queue: grants to a queued NPC that was not number 1 at that moment | INFO only |
+| Circling summary: WaitCircle exits, total settles and shuffles, `prefr` range per NPC | INFO only |
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
@@ -258,6 +294,6 @@ Not results; only which rows each scenario's success condition will read.
 | SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
-| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27) |
-| SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED` |
+| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27). Since T31 (3 Dec 2026) a hit no longer interrupts an attacking NPC (`EVENT_CLEARED` `committed`); interruptions of attacks now come from death, a dead target or the lease watchdog. Whether SC4 needs hit interruptions is to be checked against the signed proposal |
+| SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED`; since 3 Dec 2026 also `TOKEN_RENEWED` (hold length), `prio` and `ENGAGED`/`ENGAGE_END` (engaged NPC first), `QUEUE_POS` (queue order) and `hits`/`burst` (attacks per token) |
 | All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |
