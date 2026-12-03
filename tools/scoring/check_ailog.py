@@ -91,6 +91,11 @@ read from the TOKEN rows' own detail, never typed here:
 - fairness (report only, FairnessLimit not set until T40): the largest
   waited= per file, and NPCs that were denied but never granted afterwards,
   are printed as INFO lines; nothing is judged.
+T28a (attack bursts): every swing writes TOKEN_RENEWED (reason=hit;hit=n;age=)
+for the NPC's own lease. The stale-token rule measures a lease from its last
+GRANTED or RENEWED row; TOKEN_RENEWED for an NPC that holds no token is an
+error. The longest hold (GRANTED to RELEASED/EXPIRED, with its renewals) is
+printed as INFO; nothing is judged.
 T29: TOKEN_RELEASED reason=approach_failed (Attack gave the token back because
 the walk in failed) counts like attack_done: Attack > WaitCircle approach_failed
 follows it at the same time_s.
@@ -128,8 +133,10 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "EVENT_POSTED", "EVENT_ACCEPTED", "EVENT_QUEUED", "EVENT_EXPIRED",
            "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION", "EVENT_CLEARED",
            "STATE_INIT", "DAMAGE", "DEATH",
-           "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED"}
-TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED"}
+           "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
+           "TOKEN_RENEWED"}
+TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
+                 "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
 
 
@@ -430,7 +437,9 @@ def token_checks(rows, errors, warnings, counts, tol):
     Logs without any TOKEN row (before T28) are skipped, so old runs still pass."""
     if not any(r["record"] in TOKEN_RECORDS for r in rows):
         return
-    holders = {}  # target_id -> {npc_id: grant time_s}
+    holders = {}  # target_id -> {npc_id: time_s of its last GRANTED or RENEWED (T28a)}
+    hold_start = {}  # (target_id, npc_id) -> (grant time_s, renewals) for the hold report
+    longest_hold = None  # (seconds, npc_id, renewals, line) of the longest finished hold
     state = {}  # npc_id -> last state (STATE_INIT / STATE_CHANGE)
     died = {}  # npc_id -> time_s of its DEATH row
     pending_dead = {}  # npc_id -> (time_s, line) waiting for TOKEN_RELEASED reason=dead
@@ -504,6 +513,7 @@ def token_checks(rows, errors, warnings, counts, tol):
             if npc in hs:
                 errors.append(f"{where}: TOKEN_GRANTED to {npc}, which already holds on {tgt}")
             hs[npc] = t
+            hold_start[(tgt, npc)] = (t, 0)
             w, lease = num(detail, "waited"), num(detail, "lease")
             if w is not None:
                 max_waited = w if max_waited is None else max(max_waited, w)
@@ -515,6 +525,9 @@ def token_checks(rows, errors, warnings, counts, tol):
                 errors.append(f"{where}: {rec} for {npc}, which holds no token on {tgt}")
             if npc:
                 hs.pop(npc, None)
+                start = hold_start.pop((tgt, npc), None)
+                if start is not None and (longest_hold is None or t - start[0] > longest_hold[0]):
+                    longest_hold = (t - start[0], npc, start[1], i)
             else:  # holder_dead with an empty id: the holder actor was destroyed
                 gone = [n for n in hs if n in died]
                 if gone:
@@ -528,6 +541,16 @@ def token_checks(rows, errors, warnings, counts, tol):
                 lost_in_attack.add(npc)
                 warnings.append(f"{where}: {npc} lost its token ({rec} reason={reason}) while still "
                                 f"in Attack")
+        elif rec == "TOKEN_RENEWED":
+            # T28a: a swing renews its lease; the stale-token rule then measures
+            # the lease from this row. Renewing a token the NPC does not hold is an error.
+            if npc not in hs:
+                errors.append(f"{where}: TOKEN_RENEWED for {npc}, which holds no token on {tgt}")
+            else:
+                hs[npc] = t
+                start = hold_start.get((tgt, npc))
+                if start is not None:
+                    hold_start[(tgt, npc)] = (start[0], start[1] + 1)
         elif rec == "TOKEN_DENIED":
             denied_never.setdefault(npc, i)
             lease = lease_len.get(tgt)
@@ -546,6 +569,10 @@ def token_checks(rows, errors, warnings, counts, tol):
     if counts["token_rows"]:
         if max_waited is not None:
             counts["notes"].append(f"fairness: largest waited={max_waited:g} s")
+        if longest_hold is not None:
+            counts["notes"].append(f"holds: longest token hold {longest_hold[0]:.3f} s by {longest_hold[1]} "
+                                   f"with {longest_hold[2]} renewals (released line {longest_hold[3]}); "
+                                   f"no limit set (T40)")
         if denied_never:
             counts["notes"].append("fairness: denied and never granted afterwards: "
                                    + ", ".join(f"{n} (first denied line {l})"
