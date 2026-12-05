@@ -24,7 +24,8 @@ from that NPC's PARAMS row (key=value pairs in detail), never typed here:
   seen anyone since starts its T_lose timer on entering Chase, so for it the
   time is measured from that STATE_CHANGE (or the later SIGHT_LOST);
 - each Search > Patrol or Search > HoldPost STATE_CHANGE with reason
-  search_timeout comes at least T_search after the NPC entered Search.
+  search_timeout comes at least T_search after the NPC entered Search, and
+  (T30 look-around) at most T_search + SEARCH_JITTER (2 s) after it.
 SIGHT_GAINED / SIGHT_LOST are counted per NPC for any target (T16 keeps one
 HasSight flag per NPC; per-target sight comes with T35).
 --tol (seconds) allows a row to come slightly early; the default only covers
@@ -136,7 +137,8 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "EVENT_PREEMPTED", "STATE_CHANGE", "ILLEGAL_TRANSITION", "EVENT_CLEARED",
            "STATE_INIT", "DAMAGE", "DEATH",
            "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
-           "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS"}
+           "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS",
+           "ALARM_RAISED", "SHOUT"}
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
@@ -208,6 +210,7 @@ def check(path, events, states, allowed, tol=0.001):
     lost_at = {}  # npc_id -> time_s of last SIGHT_LOST, None after SIGHT_GAINED
     search_at = {}  # npc_id -> time_s the NPC entered Search
     attacked_chase = {}  # npc_id -> time_s of > Chase with reason attacked;..., cleared by SIGHT_GAINED (T27)
+    ally_spotted = {}  # npc_id -> time_s of EVENT_POSTED ENEMY_SEEN ally_spotted (T30: joined an ally's chase unseen)
     health = {}  # npc_id -> (health, time_s, line) of its last DAMAGE row (T24)
     died = {}  # npc_id -> (time_s, line) of its DEATH row
     dead_state = {}  # npc_id -> line of its STATE_CHANGE > Dead, None while expected
@@ -252,6 +255,8 @@ def check(path, events, states, allowed, tol=0.001):
         detail = parse_detail(r["detail"])
         if rec == "PARAMS" and npc:
             params[npc] = detail
+        elif rec == "EVENT_POSTED" and npc and "ally_spotted" in detail:
+            ally_spotted[npc] = t
         elif rec == "PERCEPTION" and npc:
             if "SIGHT_LOST" in detail:
                 lost_at[npc] = t
@@ -381,10 +386,15 @@ def check(path, events, states, allowed, tol=0.001):
                     elif t - entered < t_search - tol:
                         errors.append(f"{where}: {npc} Search > {to} search_timeout {t - entered:.3f} s "
                                       f"after entering Search, less than T_search {t_search}")
+                    elif t - entered > t_search + SEARCH_JITTER + tol:
+                        errors.append(f"{where}: {npc} Search > {to} search_timeout {t - entered:.3f} s "
+                                      f"after entering Search, more than T_search {t_search} + {SEARCH_JITTER}")
                 if to == "Search":
                     search_at[npc] = t
                 if to == "Chase" and detail.get("reason", "").startswith("attacked"):
                     attacked_chase[npc] = t
+                elif to == "Chase" and ally_spotted.get(npc) is not None and t - ally_spotted[npc] <= tol:
+                    attacked_chase[npc] = t  # T30: joined an ally's chase without seeing the target
                 elif to != "Chase":
                     attacked_chase.pop(npc, None)
                 # Attack checks (T27)
@@ -424,6 +434,7 @@ def check(path, events, states, allowed, tol=0.001):
     token_checks(rows, errors, warnings, counts, tol)
     circle_checks(rows, params, errors, counts, tol)
     combat_feel_checks(rows, params, errors, warnings, counts, tol)
+    alarm_checks(rows, params, errors, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -828,6 +839,165 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
             spread = ", ".join(f"{n} {min(v):g}-{max(v):g}" for n, v in sorted(prefr.items()))
             counts["notes"].append(f"circling: {exits} WaitCircle exits, settles={settles}, shuffles={shuffles}"
                                    + (f"; prefr by NPC (cm): {spread}" if spread else ""))
+
+
+def gap(d):
+    """Minimum time before the group may raise again: dedupe= (or older cooldown=) in ALARM_RAISED."""
+    v = num(d, "dedupe")
+    return v if v is not None else num(d, "cooldown")
+
+
+SEARCH_JITTER = 2.0  # T30: Search lasts T_search plus a random 0 to SEARCH_JITTER s
+
+
+def alarm_checks(rows, params, errors, counts, tol):
+    """T30 alarm, shout and ally-death checks, on the rows in file order (line =
+    index + 2). Only files with at least one ALARM_RAISED or SHOUT row are
+    checked, so older logs still pass. R_alarm is read from the PARAMS row.
+    The log has no faction column, so role stands in for faction (Defender =
+    Uyghur, Ally = Kyrgyz); this breaks when a role can have two factions."""
+    if not any(r["record"] in ("ALARM_RAISED", "SHOUT") for r in rows):
+        return
+    engaged_states = {"Chase", "WaitCircle", "Attack"}
+    spots, raised_at, shouts = [], {}, []  # spots: (line, t, npc)
+    alarm_rows, groups, died, role, init = [], {}, {}, {}, {}
+    deaths, ally_posts = [], {}
+    state, posted, accepted, cleared = {}, {}, [], set()
+    n_shout = n_nosound = n_alarm = 0
+    heard_lag = []
+    looks, look_ends, resight_spots = {}, [], []  # T30 look-around: Alert > Search
+    for i, r in enumerate(rows, start=2):
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        rec, npc = r["record"], r["npc_id"]
+        d = parse_detail(r["detail"] or "")
+        where = f"line {i}"
+        if rec == "STATE_INIT" and npc:
+            init[npc] = t
+            role[npc] = r["role"]
+            state[npc] = r["to_state"]
+        elif rec == "STATE_CHANGE" and npc:
+            frm, to, reason = r["from_state"], r["to_state"], d.get("reason", "")
+            if to == "Chase" and reason.startswith("enemy_seen"):
+                spots.append((i, t, npc))
+            elif to == "Chase" and reason.startswith("enemy_resighted"):
+                resight_spots.append((i, t, npc))
+            if frm == "Alert" and to == "Search":
+                if reason != "spot_reached":
+                    errors.append(f"{where}: {npc} Alert > Search with reason {reason!r}, expected spot_reached")
+                looks[npc] = t
+            elif frm == "Search" and npc in looks:
+                look_ends.append((npc, t - looks.pop(npc), reason.split(";")[0] if reason else to))
+            if to == "Alert" and reason in ("ALARM", "ALLY_DIED"):
+                if frm in engaged_states:
+                    errors.append(f"{where}: {npc} {frm} > Alert on {reason} while engaged")
+                dist = posted.get((npc, reason))
+                rng = param(params, npc, "R_alarm")
+                if dist is not None and rng is not None and dist > rng:
+                    errors.append(f"{where}: {npc} > Alert on {reason} at dist {dist:g}, above R_alarm {rng:g}")
+            if to:
+                state[npc] = to
+        elif rec == "DEATH" and npc:
+            died[npc] = t
+            deaths.append((i, t, npc, r["role"]))
+        elif rec == "ALARM_RAISED" and npc:
+            n_alarm += 1
+            alarm_rows.append((i, t, npc, d))
+            raised_at.setdefault(npc, []).append(t)
+            if npc in died:
+                errors.append(f"{where}: ALARM_RAISED by {npc} after its DEATH")
+        elif rec == "SHOUT" and npc:
+            n_shout += 1
+            if d.get("sound") == "no":
+                n_nosound += 1
+            shouts.append((i, t, npc, d))
+            if npc in died:
+                errors.append(f"{where}: SHOUT by {npc} after its DEATH")
+        elif rec == "EVENT_POSTED" and npc and r["event"] in ("ALARM", "ALLY_DIED"):
+            dist = num(d, "dist")
+            if dist is not None:
+                posted[(npc, r["event"])] = dist
+            if r["event"] == "ALLY_DIED":
+                ally_posts.setdefault((r["target_id"], npc), []).append(t)
+            if d.get("tag") == "Alarm":
+                src = r["target_id"]
+                prior = [x for x in raised_at.get(src, []) if x <= t + tol]
+                if not prior:
+                    errors.append(f"{where}: {npc} ALARM heard from {src} without an earlier ALARM_RAISED by it")
+                else:
+                    heard_lag.append(t - max(prior))
+        elif rec == "EVENT_ACCEPTED" and npc and r["event"] in ("ALARM", "ALLY_DIED"):
+            accepted.append((i, t, npc, r["event"], d.get("id"), state.get(npc)))
+        elif rec == "EVENT_CLEARED" and npc and d.get("reason") == "engaged":
+            cleared.add((npc, d.get("id")))
+    # Raise rule
+    spot_keys = {(npc, round(t, 3)) for _, t, npc in spots}
+    seen_group = {}
+    for i, t, npc, d in alarm_rows:
+        why = d.get("why", "")
+        if why == "enemy_seen" and (npc, round(t, 3)) not in spot_keys and not any(
+                abs(t - st) <= tol and sn == npc for _, st, sn in spots + resight_spots):
+            errors.append(f"line {i}: ALARM_RAISED by {npc} why=enemy_seen without a STATE_CHANGE > Chase enemy_seen at the same time_s")
+        g = d.get("group", "")
+        if why != "test":
+            # T30 (5 Dec): one alarm per spotting moment; a group may raise again once its
+            # AlarmDedupe (detail dedupe=, older builds cooldown=) has passed
+            if g in seen_group:
+                pl, pt, pcd = seen_group[g]
+                if pcd is None or t - pt < pcd - tol:
+                    errors.append(f"line {i}: second ALARM_RAISED for group {g} {t - pt:.3f} s after line {pl}"
+                                  + (f", inside its dedupe {pcd:g} s" if pcd is not None else ""))
+                    continue
+            seen_group[g] = (i, t, gap(d))
+        else:
+            seen_group[g] = (i, t, gap(d))  # key C resets the group first
+    # Spot shout (never-cut cue)
+    for i, t, npc in spots:
+        ok = any(sn == npc and abs(st - t) <= tol and sd.get("cue") == "spot" for _, st, sn, sd in shouts)
+        if not ok:
+            errors.append(f"line {i}: {npc} > Chase enemy_seen without a SHOUT cue=spot at the same time_s")
+    for i, t, npc, d in shouts:
+        if d.get("marker") == "!!" and not any(rn == npc and abs(rt - t) <= tol for _, rt, rn, _ in alarm_rows):
+            errors.append(f"line {i}: SHOUT marker=!! by {npc} without an ALARM_RAISED at the same time_s")
+    # Engaged rule: an accepted group event within range for an engaged NPC must be cleared as engaged
+    for i, t, npc, ev, eid, st in accepted:
+        rng = param(params, npc, "R_alarm")
+        dist = posted.get((npc, ev))
+        if st in engaged_states and (rng is None or dist is None or dist <= rng) and (npc, eid) not in cleared:
+            errors.append(f"line {i}: {npc} in {st} accepted {ev} (id {eid}) without EVENT_CLEARED reason=engaged")
+    # Ally death
+    for i, t, npc, rl in deaths:
+        if npc not in init:
+            continue
+        for other, ot in init.items():
+            if other == npc or role.get(other) != rl:
+                continue
+            if other in died and died[other] < t - tol:
+                continue
+            if not any(abs(pt - t) <= tol for pt in ally_posts.get((npc, other), [])):
+                errors.append(f"line {i}: DEATH of {npc} without EVENT_POSTED ALLY_DIED for living {other} at the same time_s")
+        for (src, other), times in ally_posts.items():
+            if src == npc and role.get(other) != rl and any(abs(pt - t) <= tol for pt in times):
+                errors.append(f"line {i}: ALLY_DIED from {npc} ({rl}) posted to {other} ({role.get(other)}), another role")
+    counts["notes"].append(f"alarm: {n_alarm} ALARM_RAISED, {n_shout} SHOUT ({n_nosound} with sound=no)")
+    if look_ends or looks:
+        durs = [x for _, x, _ in look_ends]
+        ends = {}
+        for _, _, e in look_ends:
+            ends[e] = ends.get(e, 0) + 1
+        span = f", {min(durs):.3f} to {max(durs):.3f} s" if durs else ""
+        counts["notes"].append(f"look-around: {len(look_ends) + len(looks)} Alert > Search{span}; ended "
+                               + (", ".join(f"{k} {v}" for k, v in sorted(ends.items())) or "none")
+                               + (f"; still searching at end of log: {', '.join(sorted(looks))}" if looks else ""))
+    if resight_spots:
+        n_rs = sum(1 for _, t, npc in resight_spots
+                   if any(sn == npc and abs(st - t) <= tol and sd.get("cue") == "spot" for _, st, sn, sd in shouts))
+        counts["notes"].append(f"look-around: {len(resight_spots)} Search > Chase enemy_resighted, {n_rs} with a spot SHOUT")
+    if heard_lag:
+        counts["notes"].append(f"alarm: ALARM_RAISED to heard ALARM: {len(heard_lag)} receivers, "
+                               f"{min(heard_lag):.3f} to {max(heard_lag):.3f} s")
 
 
 def main():

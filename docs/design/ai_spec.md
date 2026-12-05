@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-05: alarm look-around (T30, Bekhan's decision of 5 Dec): Alert ends in Search at the alarm or ally-death spot (new row `Alert_Search`), and the spot no longer becomes the NPC's post; after the search the NPC returns to its home state. Search time is `T_search` plus a random 0 to 2 s (8 to 10 s) for both searches. A re-sighting from Search shouts like a first sighting. Section 3 "Implemented in T30 (look-around)".
 - 2026-12-03: combat feel (tasks A to D): calm circling (T29a), attack bursts with lease renewal (T28a, T28b), irregular ring with a 10 m fight stage (T29b), engaged defender (T28c), committed attacks (T31, done early) and the attack queue with early approach; section 3 "Implemented in T28a to T31"; `EngageRadius` 500 to 1000 cm and `CircleRadiusMax` 450 to 750 cm; 16 new parameters (section 4). Start values, not results.
 - 2026-12-02: wait/circle state (T29), section 3 "Implemented in T29"; T27 and T28 "until T29" notes marked as replaced; five circle parameters (section 4).
 - 2026-12-01: attack tokens with leases (T28), section 3 "Implemented in T28".
@@ -27,13 +28,13 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
 | State | Entered when | Left when (next state) |
 |---|---|---|
 | Patrol | Default for NPCs with a patrol route; search timed out | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
-| Hold post | Default for NPCs with an assigned post; assigned position reached (from Alert); fall-back point reached; regroup finished | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
+| Hold post | Default for NPCs with an assigned post; search timed out (NPC with a post); fall-back point reached; regroup finished | Noise heard (Investigate); alarm (Alert); enemy seen (Chase) |
 | Investigate | Hearing stimulus and no enemy in sight | Enemy seen (Chase); alarm (Alert); nothing found within `T_investigate` (Patrol, or Hold post for an NPC with a post) |
-| Alert | Alarm event or ally death within `R_alarm` | Enemy seen (Chase); assigned position reached (Hold post) |
+| Alert | Alarm event or ally death within `R_alarm` | Enemy seen (Chase); alarm or ally-death spot reached (Search) |
 | Chase | Valid enemy perceived by sight | Within engage radius: token held (Attack) or not (Wait/circle); sight lost longer than `T_lose` (Search) |
 | Wait / circle | Within engage radius without a token | Token granted (Attack); target leaves radius (Chase); outnumbered (Fall back) |
 | Attack | Attack token granted | Attack finished or interrupted; token released (Wait/circle) |
-| Search | Sight lost longer than `T_lose` | Enemy re-sighted (Chase); `T_search` expires (Patrol) |
+| Search | Sight lost longer than `T_lose`; alarm or ally-death spot reached (from Alert) | Enemy re-sighted (Chase); `T_search` expires (Patrol, or Hold post for an NPC with a post) |
 | Fall back | Local enemy-to-ally ratio above `K`, or health below `H_low` | No longer outnumbered (Chase); fall-back point reached (Hold post) |
 | Follow objective (allies) | Objective set by game flow (gate opens, squad split) | Enemy seen (Chase); objective reached (Regroup) |
 | Regroup (allies) | Objective reached | Enemy seen (Chase); squad gathered at the regroup point (Hold post). "Gathered" is defined in T49 |
@@ -74,6 +75,15 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - Chase becomes Search when the target has been out of sight for `T_lose` (`sight_lost`). The check runs 0.2 s after a SIGHT_LOST of the target (`CheckTargetSight`), so the change comes about `T_lose` + 0.2 s after the loss. If another enemy is in sight at that moment, ENEMY_SEEN is posted for it instead (`retarget`).
   - Search visits random reachable points within `R_search` of the last known location and returns to the home state after `T_search` (`search_timeout`); the ENEMY_SEEN of the chase is then cleared (`search_done`).
   - One `HasSight` flag per NPC; a sighting of a non-target while the target is still seen does not change the target. Per-target sight is T35.
+- **Implemented in T30 (look-around after an alarm or ally death):**
+  - When an NPC in Alert reaches the event spot (`OnStateActionDone`), it goes Alert > Search (`spot_reached`) with the search centre at its own location. Search then works as in T20: random reachable points within `R_search`, then the home state (`search_timeout`), and the ALARM or ALLY_DIED event is cleared (`search_done`).
+  - The spot no longer becomes the NPC's post, so an NPC with a post walks back to its own post and a patrolling NPC goes on with its route from the nearest point.
+  - If the Alert > Search change is refused, the old T19 behaviour runs (the spot becomes the post, Hold post `position_reached`, `alert_done`).
+  - Search lasts `T_search` plus a random 0 to 2 s (8 to 10 s with `T_search` 8.0), after an alarm and after losing a target.
+  - Fix (5 Dec): the `T_lose` timer started only when sight was lost while in Chase, and every state change clears the timer, so an NPC that lost the target in WaitCircle or Attack and then went to Chase stayed in Chase for ever. `SetAIState` now calls `StartLoseTimerIfUnseen`: on entering Chase without sight of the target (`HasSight` false), the `T_lose` timer starts, so Chase > Search follows `T_lose` after entering Chase.
+  - Alarm dedupe (5 Dec, Bekhan's decision; replaces a 15 s cooldown tried the same day): every new spotting raises the group alarm. `BP_DefenderGroup.ClaimAlarm` blocks further claims only for `AlarmDedupe` (1.5 s, per group, instance-editable), so several defenders spotting in the same moment give one alarm. `ALARM_RAISED` detail ends with `dedupe=`.
+  - Alarm goal (5 Dec, Bekhan's request): when the raiser has a target, `AlarmHeard` uses the target's position at the alarm moment (the player's last seen position) instead of the raiser's position. A listener in Patrol, Hold post or Investigate gets ALARM with that location (`heard;tag=Alarm;goal=target`), so Alert runs there and the 8 to 10 s search happens there. A listener in Search joins the raiser's chase: it gets ENEMY_SEEN for the raiser's `TargetActor` (`ally_spotted;by=`) and its `LastKnownLocation` is set to the target's position, so Search > Chase (`enemy_resighted`), and if it does not see the target within `T_lose`, Chase > Search searches around that position. With no raiser target (key C test) the goal stays the raiser's position. Engaged NPCs still clear the alarm (`engaged`), and any own sighting still pre-empts ALARM by priority, so a defender on its way that sees another enemy chases that one. The checker treats an ally_spotted chase like an attacked chase for `T_lose` (timed from entering Chase).
+  - `BPC_AlarmCues` shouts on any change to Chase whose reason starts with `enemy_` (`enemy_seen` or `enemy_resighted`), so a re-sighting during a search also shows "!" (or raises the group alarm if none is raised yet).
 - **Implemented in T27 (attack, hits, stagger, death through the arbiter):**
   - **Attack without tokens until T28:** an NPC in Chase attacks when the target is within `AttackRange`, alive, the NPC is not staggered and `AttackCooldown` has passed. A 0.1 s check posts ENEMY_IN_MELEE once when the target enters `AttackRange`. Chase walks up to melee distance (Move To radius 50, temporary until T29). With several defenders all of them attack at once until T28 adds tokens. (Replaced in T28 and T29.)
   - **Cooldown in WaitCircle until T29:** after a swing (or an interrupted swing) the NPC goes Attack > WaitCircle, stands and faces the target, and goes back to Attack after `AttackCooldown` if the target is still in range, or to Chase if it has left. (Replaced in T29: the NPC circles.)
@@ -133,7 +143,7 @@ Start values from issue #99, not results; tuned in T42, frozen in T76. They are 
 | `T_investigate` | Time to investigate a noise before returning to the home state (Patrol, or Hold post for an NPC with a post) | 6.0 s | set in T76 |
 | `R_alarm` | Radius within which an alarm or ally death triggers Alert | 3000.0 cm | set in T76 |
 | `T_lose` | Time without sight before Chase becomes Search | 3.0 s | set in T76 |
-| `T_search` | Time spent searching before returning to Patrol | 8.0 s | set in T76 |
+| `T_search` | Time spent searching before returning to the home state; T30 adds a random 0 to 2 s on top | 8.0 s | set in T76 |
 | `K` | Local enemy-to-ally ratio above which the NPC falls back | 2.0 | set in T76 |
 | `H_low` | Health fraction below which the NPC falls back | 0.25 | set in T76 |
 | `T_dwell` | Minimum time in a state (hysteresis) | 0.5 s | set in T76 |
