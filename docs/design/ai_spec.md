@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-08: recovery protocol (T33): a stagger hit (damage type `DMG_Stagger`) interrupts an attack, a normal hit still does not; section 3 "Implemented in T33"; open point on hits in section 6 updated. No parameter value changed.
 - 2026-12-08: minimum dwell time (T32): `T_dwell` is now used; section 3 "Implemented in T32". No parameter value changed.
 - 2026-12-08: commitment windows (T31): events that may not break a window wait in the queue while an NPC is in Attack; section 3 "Implemented in T31". Bekhan's decisions of 8 Dec: held events still expire after `T_stale`, and an alarm for a defender that is already fighting stays queued and expires. Whether a hit can interrupt an attack is still open (section 6). ALLY_DIED skips NPCs without a controller. No parameter changed.
 - 2026-12-05: alarm propagation and cues (T30, sitting 2): section 3 "Implemented in T30" now also describes the group alarm (`BP_DefenderGroup`, `BPC_AlarmCues`), spot shouts, ALLY_DIED on death and the placeholder sounds [F]; the T24 "ALLY_DIED pending" note is marked as done. Log rows in `docs/eval/ai_log_format.md`.
@@ -136,7 +137,7 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - When the window closes, the queue is evaluated once with the normal rules (priority, most recent, nearest). On death the arbiter is reset and the queue is dropped.
   - Staleness also runs during a window (Bekhan, 8 Dec): an event older than `T_stale` is discarded, even if the window is still open. Because a sighting can expire this way, the NPC checks its sight of the target again 0.2 s after the window (`CheckTargetSight`).
   - An ALARM for a defender that is already fighting loses to its active ENEMY_SEEN and expires in the queue (`EVENT_EXPIRED`); this is the normal priority rule (Bekhan, 8 Dec). `EVENT_CLEARED reason=engaged` still appears when the alarm is accepted because no stronger event is active.
-  - A HIT is accepted in a window but cleared at once (`committed`, see "Committed attacks" above), so at the moment only death interrupts an attack through an event. See the open point in section 6.
+  - A HIT is accepted in a window but cleared at once (`committed`, see "Committed attacks" above), so until T33 only death interrupted an attack through an event. Since T33 STAGGERED does too (see "Implemented in T33").
   - Test key M (`Lvl_Core_Test`): posts ALARM and ENEMY_SEEN (`test_M`) to every NPC in Attack.
 
 - **Implemented in T32 (minimum dwell time, 8 Dec 2026):**
@@ -156,6 +157,15 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   4. Clear action-specific Blackboard data.
   5. Log the interruption.
   6. Re-evaluate from the top.
+- **Implemented in T33 (recovery protocol, 8 Dec 2026):**
+  - **Which hit interrupts:** only a hit with damage type `DMG_Stagger` posts STAGGERED, in any state. Every other non-lethal hit posts HIT, which an attacking NPC clears at once (`committed`, T31) and which staggers an NPC that is not attacking, as before. (Replaces the T27 rule "STAGGERED if the NPC was in Attack".)
+  - **Who deals stagger hits:** `StaggerHit` on `BPC_MeleeTrace` turns the weapon's hits into stagger hits. It is off by default for the player and the NPCs, so in normal play nothing staggers an attacker yet. T60 (player combo) is meant to switch it on for the last hit of the combo.
+  - **The protocol** is one function, `RunRecovery` on `BP_AIC_Base`, called on every accepted HIT or STAGGERED that staggers the NPC and on death: stop the move; blend out the attack montage and switch the weapon trace off; if the NPC was in Attack, release the token, start `AttackCooldown` and go to Wait/circle (`OnAttackDone`, `attack_interrupted`); clear the burst variables and the Blackboard keys `CirclePoint`, `CirclePause` and `CircleMoveKind` (`ClearActionData`); log `RECOVERY_START`.
+  - **Re-evaluate:** after `StaggerTime` the stagger ends (`RECOVERY_END`), the event is cleared and the arbiter evaluates its queue. A second stagger during a recovery restarts `StaggerTime`.
+  - **Death** runs the same protocol, but the token is released by `HolderDied` as before (it respects `UseLeases`), and there is no `RECOVERY_END`.
+  - An NPC that is hit while it waits keeps its place in the attack queue. There are no other reservations yet.
+  - `ClearActionData` also runs when an attack starts, so an interrupted walk-in does not report the swings of the attack before it.
+  - Test keys (`Lvl_Core_Test`): F deals a stagger hit (25) to every NPC in Attack; E switches `StaggerHit` on the player's weapon on and off.
 - **Watchdogs:**
   - No progress towards the destination for `T_stuck` triggers repath, then an alternative destination, then fall back.
   - Attack-token leases expire after `T_lease` or on the holder's death.
@@ -185,7 +195,7 @@ Start values from issue #99, not results; tuned in T42, frozen in T76. They are 
 | Max simultaneous attackers (`MaxAttackers`) | Number of attack tokens per target | 2 | set in T76 |
 | `R_search` | Radius around the last known location in which Search picks points (T20). Not in the proposal's parameter list | 600.0 cm | set in T76 |
 | `AttackCooldown` | Minimum time between two attacks of one NPC (T27). Not in the proposal's parameter list | 1.2 s | set in T76 |
-| `StaggerTime` | Time an NPC is staggered by a non-lethal hit, with no attacks (T27); since T31 only NPCs that are not attacking are staggered. Not in the proposal's parameter list | 0.4 s | set in T76 |
+| `StaggerTime` | Time an NPC is staggered by a non-lethal hit, with no attacks (T27); since T31 a normal hit staggers only NPCs that are not attacking, since T33 a stagger hit staggers every NPC. Not in the proposal's parameter list | 0.4 s | set in T76 |
 | `CircleRadiusMin` | Smallest circle radius around the target while waiting (T29). Not in the proposal's parameter list | 300.0 cm | set in T76 |
 | `CircleRadiusMax` | Largest circle radius; kept below `EngageRadius` so waiting NPCs do not sit on the Chase line (T29; 450 cm until T29b). Not in the proposal's parameter list | 750.0 cm | set in T76 |
 | `CircleStepDeg` | Angle of one circle move (T29). Not in the proposal's parameter list | 30.0 degrees | set in T76 |
@@ -247,5 +257,5 @@ Row names in DT_EventPriority equal the E_AIEvent display names; E_AIEvent start
 ## 6. Open points (for Bekhan to decide)
 
 - ~~State list~~: decided 22 Nov 2026. HoldPost and Regroup are separate states (see section 1).
-- **Can a hit interrupt an attack?** (raised 8 Dec 2026, needed before T33.) The signed proposal lets priority 1 (death, stagger or hit reaction) pre-empt, and says swings cannot be interrupted "except by death or stagger". Since 3 Dec 2026 the build lets no hit interrupt an attack. Not decided.
+- **Can a hit interrupt an attack?** (raised 8 Dec 2026, needed before T33.) The signed proposal lets priority 1 (death, stagger or hit reaction) pre-empt, and says swings cannot be interrupted "except by death or stagger". From 3 Dec 2026 the build let no hit interrupt an attack. Since T33 (8 Dec 2026) the build follows the proposal's wording: only death or a special stagger hit interrupts an attack, a normal hit does not. Built on Bekhan's go-ahead for T33 ("plan it and do it"); Bekhan to confirm that this is the final rule.
 - ~~Parameter names~~: Decided 23 Nov 2026: follow T05 (`K`, no `TokenRetry`); `TokenRetry` may be added in T28.

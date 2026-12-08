@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-08: recovery protocol (T33): records `RECOVERY_START` and `RECOVERY_END` (section 3); keys `action`, `move`, `token`, `again`, `took`, `state` (3.1); `attack_interrupted` now comes from a stagger hit (3.2); two 3.7 rules apply only to logs without `RECOVERY_START`; recovery checks (3.11); SC4 row updated (section 4). No new `PARAMS` key.
 - 2026-12-08: minimum dwell time (T32): `EVENT_QUEUED` `rule=dwell`, `EVENT_POSTED` free text `test_R1` to `test_R4` (3.1); dwell checks (3.10); SC1 and SC3 rows updated (section 4). No new record and no new `PARAMS` key.
 - 2026-12-08: commitment windows (T31): `EVENT_QUEUED` `rule=commitment` and `behind=None`, `EVENT_POSTED` free text `test_M` (3.1); commitment checks (3.9); SC4 row updated (section 4). No new record and no new `PARAMS` key. ALLY_DIED is no longer sent to an NPC without a controller (the test dummy), which never wrote a row.
 - 2026-12-05: alarm propagation and cues (T30): records `ALARM_RAISED` and `SHOUT` (section 3); keys `group`, `why`, `loudness`, `range`, `sound`, `dedupe`, `cue`, `marker`, `goal` (3.1); `EVENT_POSTED` free text `heard;tag=Alarm`, `heard;tag=Alarm;goal=target`, `self;why=test`, `ally_spotted;by=<id>`, `ally_died` (3.1); ALLY_DIED is now posted on death; reason `spot_reached` (Alert > Search look-around), `position_reached` and `alert_done` now only as a fall-back (3.2); T30 checks (3.8). Search lasts `T_search` plus a random 0 to 2 s.
@@ -82,10 +83,12 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `ALARM_RAISED` | `BPC_AlarmCues.TryAlarm` (T30), when the NPC's group (`BP_DefenderGroup.ClaimAlarm`) accepts the claim: on a change to Chase whose reason starts with `enemy_`, or from test key C | npc_id, role = the raiser, target_id = the raiser's target (`Player`; empty for key C), event empty, detail: `group=<id>;why=enemy_seen\|test;loudness=<R_alarm / hearing range>;range=<R_alarm cm>;sound=yes\|no;dedupe=<s>`. The same moment the raiser reports a hearing noise with tag `Alarm` and range `R_alarm`. `sound=no` when the group has no horn or drum sound set. Logs of the first T30 build (before the dedupe fix of 5 Dec) have `cooldown=` instead of `dedupe=` |
 | `SHOUT` | `BPC_AlarmCues.ShoutSpot` (T30), on the same change to Chase (and with key C) | npc_id, role = the shouter, target_id = its target, detail: `cue=spot;marker=!\|!!;sound=yes\|no`. `!!` = this NPC also raised the group alarm (an `ALARM_RAISED` row at the same time_s), `!` = the group alarm was already raised (inside `dedupe`) or the NPC has no group. `sound=no` when the NPC has no shout sound set |
 | `QUEUE_POS` | `BP_AIC_Base.UpdateQueue` (attack queue), from `MeleeCheck` while in WaitCircle, only when the NPC's place changes | npc_id, role = the NPC, target_id = the target, detail: `pos=<n>;ready_slot=0\|1`; `pos` counts from 1 (1 = next to attack), `pos=0` = not in the queue (no request yet, or in `AttackCooldown`); `ready_slot=1` for places up to `ReadyCount` |
+| `RECOVERY_START` | `BP_AIC_Base.RunRecovery` (T33), after an accepted HIT or STAGGERED that staggers the NPC, and on death | npc_id, role = the NPC, event = HIT, STAGGERED or DIED, target_id = who dealt the hit, detail: `action=<state>;move=yes\|no;hits=n;token=yes\|no;again=yes\|no`. Written after the token release and the state change it causes, at the same time_s |
+| `RECOVERY_END` | `BP_AIC_Base.OnStaggerEnd` (T33), when `StaggerTime` is over, just before the event is cleared and the queue is evaluated. Not written on death | npc_id, role = the NPC, detail: `took=<s>;state=<state>` |
 
 The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
 
-Later tasks add records (for example token, recovery, watchdog and stuck records in T28, T33, T34, T35). New enumerators go at the **end** of `E_LogRecord`, and each gets a row in this table and in `RECORDS` in `check_ailog.py`.
+Later tasks add records (for example watchdog and stuck records in T34 and T35). New enumerators go at the **end** of `E_LogRecord`, and each gets a row in this table and in `RECORDS` in `check_ailog.py`.
 
 T18 issue #100 names `PREEMPTED`; this format uses `EVENT_PREEMPTED` so all arbiter records start with `EVENT_`.
 
@@ -129,6 +132,8 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `cue`, `marker`, `sound` | `SHOUT` (T30) | `cue=spot` (the only cue so far); the marker shown over the NPC (`!` or `!!`); whether a shout sound was played |
 | `goal` | `EVENT_POSTED` ALARM (T30) | `goal=target`: the event location is the raiser's target position at the alarm moment (the player's last seen position), not the raiser's position |
 | `why`, `ratio`, `K`, `enemies`, `allies`, `health`, `H_low` | `NOTE` `fallback_due` (T29) | Fall-back condition: `why=outnumbered` (enemy-to-ally ratio within `EngageRadius` above `K`; the NPC itself counts as an ally) or `why=low_health` (health fraction below `H_low`). Logged only; the Fall back state comes in T51 |
+| `action`, `move`, `hits`, `token`, `again` | `RECOVERY_START` (T33) | What was interrupted: the NPC's state, whether it was moving on a path, the swings started in this attack (0 = still walking in), whether it held a token, and whether it was already recovering (`again=yes` restarts `StaggerTime`) |
+| `took`, `state` | `RECOVERY_END` (T33) | Recovery time in s since the first `RECOVERY_START` of this recovery (`again=no`), and the NPC's state at the end |
 
 Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Since T30: `heard;tag=Alarm` (ALARM from hearing the group alarm, location = the raiser), `heard;tag=Alarm;goal=target` (location = the raiser's target), `self;why=test` (ALARM posted to D02 itself by key C), `ally_spotted;by=<id>` (ENEMY_SEEN for the raiser's target, posted to an NPC that heard the alarm while in Search; the NPC did not see the target itself), `ally_died` (ALLY_DIED posted on a death, source = the dead NPC). Since T31: `test_M` (ALARM and ENEMY_SEEN posted by key M in `Lvl_Core_Test` to every NPC that is in Attack, source = the player). Since T32: `test_R1` to `test_R4` (NOISE, NOISE, ALARM, ALARM posted by key R to D02, source = the player). Scripts should not rely on this text, except `check_ailog.py`, which reads `ally_spotted` (section 3.8).
 
@@ -167,7 +172,7 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `retarget` | `EVENT_POSTED` (free text) | ENEMY_SEEN posted by `CheckTargetSight` for another enemy in sight when the target is lost (T20) | not yet |
 | `enemy_in_melee;target=<id>` | `STATE_CHANGE` | Chase > Attack on ENEMY_IN_MELEE (T27) | yes |
 | `attack_done` | `STATE_CHANGE` | Attack > WaitCircle after a finished swing (T27) | yes |
-| `attack_interrupted` | `STATE_CHANGE` | Attack > WaitCircle when the swing montage was interrupted, for example by a hit (event column STAGGERED) (T27) | yes |
+| `attack_interrupted` | `STATE_CHANGE` | Attack > WaitCircle when the attack was interrupted by a hit (event column STAGGERED) (T27). Since T33 only by a stagger hit, also during the walk-in | yes (T33: 8 Dec) |
 | `cooldown_done;target=<id>` | `STATE_CHANGE` | WaitCircle > Attack after `AttackCooldown`, target still in `AttackRange` (T27). **Replaced by `token_granted;target=<id>` in T28**; only in logs before 1 Dec 2026 T28 | yes (before T28) |
 | `token_granted;target=<id>` | `STATE_CHANGE` | Chase > Attack or WaitCircle > Attack right after a `TOKEN_GRANTED` (T28; replaces `enemy_in_melee;target=` and `cooldown_done;target=`). Since T29: `token_granted;target=<id>;dist=<cm>` from Chase (decided at `EngageRadius`), plus `;moves=n` from WaitCircle | yes |
 | `no_token;target=<id>` | `STATE_CHANGE` | Chase > WaitCircle: the token was refused; the NPC waits in the queue (T28, at `AttackRange`). Since T29 decided at `EngageRadius`, with `;dist=<cm>` | yes |
@@ -200,7 +205,7 @@ Since T30, `BPC_AlarmCues.PostAllyDied` posts ALLY_DIED (free text `ally_died`) 
 
 A state clears its event only after its state change, so `EVENT_CLEARED` follows the `STATE_CHANGE` row. Events the states do not handle yet stay active and get one `NOTE` row with detail `unhandled` (`unhandled_in_T19` in logs before T20, for example `DEV_Full_seed0_20261129-152048.csv`). Since T27, ENEMY_SEEN, ENEMY_IN_MELEE, HIT, STAGGERED, ATTACKED and DIED are all handled.
 
-Death since T27 (plan step 16): `DEATH`, then at the same time_s `EVENT_POSTED` DIED (`health_zero`), `EVENT_PREEMPTED` of the active event if there was one (`by=DIED`), `EVENT_ACCEPTED` DIED, `STATE_CHANGE` X > Dead with event DIED and `health_zero;by=<id>`, and `EVENT_CLEARED` `reset;reason=dead;dropped=n` (seen in `DEV_Full_seed0_20261201-174142.csv`). A lethal hit posts no HIT, STAGGERED or ATTACKED.
+Death since T27 (plan step 16): `DEATH`, then at the same time_s `EVENT_POSTED` DIED (`health_zero`), `EVENT_PREEMPTED` of the active event if there was one (`by=DIED`), `EVENT_ACCEPTED` DIED, since T33 `RECOVERY_START` with event DIED, `STATE_CHANGE` X > Dead with event DIED and `health_zero;by=<id>`, and `EVENT_CLEARED` `reset;reason=dead;dropped=n` (seen in `DEV_Full_seed0_20261201-174142.csv`). A lethal hit posts no HIT, STAGGERED or ATTACKED.
 
 ### 3.3 Damage and death checks in `check_ailog.py` (T24)
 
@@ -283,8 +288,8 @@ Limits are read from the NPC's `PARAMS` row (`BurstPattern`, `EngageMax`, `Engag
 | Attack > WaitCircle with `end=`: numeric `hits` and `burst`, `hits` at most `burst`, `hits` at least 1 when `end=done`, `burst` at most the largest `BurstPattern` value (not checked for the first burst logs, whose `PARAMS` wrote the pattern with commas) | error |
 | Lease with renewal: the stale-token rule (3.5) measures a lease from its last `TOKEN_GRANTED` or `TOKEN_RENEWED`; `TOKEN_RENEWED` for an NPC that holds no token | error |
 | Longest hold per file (grant to release, with the number of renewals) | INFO only |
-| T31 build: `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` | warning |
-| T31 build: an `EVENT_ACCEPTED` STAGGERED for an NPC in Attack | error |
+| T31 build, only in files without `RECOVERY_START` (see 3.11): `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` | warning |
+| T31 build, only in files without `RECOVERY_START` (see 3.11): an `EVENT_ACCEPTED` STAGGERED for an NPC in Attack | error |
 | T31 build: an `EVENT_ACCEPTED` HIT for an NPC in Attack not followed by `EVENT_CLEARED` `committed` with the same id at the same time_s | error |
 | `ENGAGED` without a `DAMAGE` by `Player` on that NPC at the same time_s | error |
 | `ENGAGED` for a second NPC on a target before `ENGAGE_END` of the first; `ENGAGE_END` for an NPC that is not the engaged one | error |
@@ -344,6 +349,24 @@ The dwell time starts at a `STATE_CHANGE` and lasts `T_dwell` (from the NPC's `P
 
 A run in which no event was held has no `rule=dwell` row. Use `--dwell` for such a run of the T32 build.
 
+### 3.11 Recovery checks in `check_ailog.py` (T33, 8 Dec 2026)
+
+Only files with at least one `RECOVERY_START` are checked, so older logs still pass. `StaggerTime` is read from the NPC's `PARAMS` row. No evaluation threshold is set here (T40).
+
+| Check | Result |
+| --- | --- |
+| An accepted STAGGERED, or an accepted HIT outside Attack, without `RECOVERY_START` with that event at the same time_s; a `RECOVERY_START` without such an event (a HIT in Attack is `committed`) | error |
+| `action` is not the state the NPC was in | error |
+| Recovery from Attack (not death) without Attack > WaitCircle `attack_interrupted` before it, or with `token=yes` without `TOKEN_RELEASED` `attack_interrupted` | error |
+| `attack_interrupted` without `RECOVERY_START` at the same time_s | error |
+| `STATE_CHANGE` > Dead without `RECOVERY_START` DIED at the same time_s | error |
+| A recovery without `RECOVERY_END`, unless the NPC dies or the log ends first | error |
+| `took` is not the time since the first `RECOVERY_START`; `RECOVERY_END` less than `StaggerTime` after the last one; `again` or `state` does not match the rows | error |
+| The NPC holds or gets a token, or deals damage, during its recovery | error |
+| Number of recoveries by action, restarts, deaths in Attack, recovery times | INFO only |
+
+A stagger right after an attack starts can make a WaitCircle > Attack > WaitCircle change shorter than `T_dwell`, which 3.10 prints as a state reversal. Whether such an interruption counts as an oscillation is for T40.
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
@@ -353,6 +376,6 @@ Not results; only which rows each scenario's success condition will read.
 | SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s`; since T32 state reversals within `T_dwell` (3.10) |
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame; since T32 `EVENT_QUEUED` `rule=dwell` and state reversals within `T_dwell` (3.10) |
-| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27). Since T31 (3 Dec 2026) a hit no longer interrupts an attacking NPC (`EVENT_CLEARED` `committed`); interruptions of attacks now come from death, a dead target or the lease watchdog. Whether SC4 needs hit interruptions is to be checked against the signed proposal. Since 8 Dec 2026 (T31) events that arrive during an attack are `EVENT_QUEUED` `rule=commitment`, followed by `EVENT_ACCEPTED` or `EVENT_EXPIRED` (3.9) |
+| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27). Since T31 (3 Dec 2026) a hit no longer interrupts an attacking NPC (`EVENT_CLEARED` `committed`); interruptions of attacks now come from death, a dead target or the lease watchdog. Since T33 (8 Dec 2026) a stagger hit interrupts an attack (the signed proposal's "death or stagger"): `RECOVERY_START` and `RECOVERY_END` give the interrupted action and the recovery time (`took`) (3.11). Since 8 Dec 2026 (T31) events that arrive during an attack are `EVENT_QUEUED` `rule=commitment`, followed by `EVENT_ACCEPTED` or `EVENT_EXPIRED` (3.9) |
 | SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED`; since 3 Dec 2026 also `TOKEN_RENEWED` (hold length), `prio` and `ENGAGED`/`ENGAGE_END` (engaged NPC first), `QUEUE_POS` (queue order) and `hits`/`burst` (attacks per token) |
 | All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |

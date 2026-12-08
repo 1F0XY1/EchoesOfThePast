@@ -149,6 +149,21 @@ Judged only in files with at least one EVENT_QUEUED rule=dwell, or with --dwell:
   ended before it could expire (as for rule=commitment).
 Report only, in every file (INFO): state reversals (A > B > A) with B shorter than
 T_dwell, the "oscillations" metric of the proposal; scoring belongs to T40 and T41.
+
+Recovery checks (T33, FR3, scenario 4). StaggerTime is read from the NPC's PARAMS row.
+Only files with at least one RECOVERY_START are checked, so older logs still pass:
+- every accepted STAGGERED, and every accepted HIT outside Attack, is followed at the
+  same time_s by RECOVERY_START with that event; a HIT in Attack never is (committed);
+- action= is the state the NPC was in. If that was Attack (and the NPC lives), Attack >
+  WaitCircle attack_interrupted comes between the event and RECOVERY_START, and with
+  token=yes also TOKEN_RELEASED attack_interrupted. attack_interrupted never comes
+  without a RECOVERY_START;
+- STATE_CHANGE > Dead follows a RECOVERY_START with event DIED at the same time_s;
+- every RECOVERY_START gets a RECOVERY_END unless the NPC dies or the log ends first
+  (StaggerTime + STALE_DELAY). took= is the time since the first RECOVERY_START of that
+  recovery (again=no), and the END is at least StaggerTime after the last one;
+- during a recovery the NPC holds no token and deals no damage.
+Report only (INFO): recoveries by action, and recovery times; no limit is set (T40).
 """
 import argparse
 import csv
@@ -166,7 +181,7 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "STATE_INIT", "DAMAGE", "DEATH",
            "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
            "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS",
-           "ALARM_RAISED", "SHOUT"}
+           "ALARM_RAISED", "SHOUT", "RECOVERY_START", "RECOVERY_END"}
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
@@ -472,6 +487,7 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
     alarm_checks(rows, params, errors, counts, tol)
     commitment_checks(rows, params, breaking, errors, counts)
     dwell_checks(rows, params, breaking, errors, counts, tol, dwell)
+    recovery_checks(rows, params, errors, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -759,6 +775,8 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
     # or EVENT_CLEARED reason=committed); older logs staggered NPCs in Attack.
     t31 = any(r["record"] == "QUEUE_POS" or (r["record"] == "EVENT_CLEARED" and "reason=committed" in (r["detail"] or ""))
               for r in rows)
+    # T33: a STAGGERED event may interrupt an attack; recovery_checks judges it there.
+    t33 = any(r["record"] == "RECOVERY_START" for r in rows)
     for i, r in enumerate(rows, start=2):
         where = f"line {i}"
         try:
@@ -795,7 +813,7 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
                         errors.append(f"{where}: {npc} burst end=done with hits={hits:g}")
                     if top is not None and burst > top:
                         errors.append(f"{where}: {npc} burst={burst:g} above the largest BurstPattern value {top:g}")
-                if t31 and detail.get("reason") == "attack_interrupted":
+                if t31 and not t33 and detail.get("reason") == "attack_interrupted":
                     warnings.append(f"{where}: {npc} attack_interrupted although attacks are committed (T31); "
                                     f"end={end}")
             if rec == "STATE_CHANGE" and frm == "WaitCircle" and "settles" in detail:
@@ -807,7 +825,9 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
             state[npc] = to
             continue
         elif t31 and rec == "EVENT_ACCEPTED" and npc and r["event"] in ("HIT", "STAGGERED") and state.get(npc) == "Attack":
-            if r["event"] == "STAGGERED":
+            if r["event"] == "STAGGERED" and t33:
+                pass
+            elif r["event"] == "STAGGERED":
                 errors.append(f"{where}: {npc} STAGGERED while in Attack (attacks are committed, T31)")
             else:
                 hit_accepted[npc] = (detail.get("id"), t, i)
@@ -1191,6 +1211,131 @@ def dwell_checks(rows, params, breaking, errors, counts, tol, force=False):
     errors.extend(found)
     counts["notes"].append(f"dwell: {n_held} held events: " + ", ".join(f"{v} {k}" for k, v in outcome.items())
                            + f"; {early} state changes inside T_dwell by a higher priority")
+
+
+def recovery_checks(rows, params, errors, counts, tol):
+    """T33 recovery-protocol checks, on the rows in file order (line = index + 2).
+    Only files with at least one RECOVERY_START are checked."""
+    if not any(r["record"] == "RECOVERY_START" for r in rows):
+        return
+    state = {}  # npc_id -> last state
+    holds = set()  # npc_ids that hold a token
+    due = {}  # npc_id -> accepted HIT/STAGGERED that needs a RECOVERY_START
+    left = {}  # npc_id -> (time_s, line) of an attack_interrupted without RECOVERY_START yet
+    died_start = {}  # npc_id -> time_s of its RECOVERY_START DIED
+    open_rec = {}  # npc_id -> {"first", "last", "line"} of its running recovery
+    actions, times, in_attack = {}, [], []
+    restarts, dead_in_attack, unfinished = 0, 0, 0
+    end = 0.0
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        end = t
+        rec, npc, ev, tgt = r["record"], r["npc_id"], r["event"], r["target_id"]
+        detail = parse_detail(r["detail"] or "")
+        for n in [n for n, d in due.items() if t - d["t"] > tol]:
+            errors.append(f"line {due[n]['line']}: {n} accepted {due[n]['event']} without RECOVERY_START "
+                          f"at the same time_s")
+            del due[n]
+        for n in [n for n, (lt, _) in left.items() if t - lt > tol]:
+            errors.append(f"line {left[n][1]}: {n} attack_interrupted without RECOVERY_START at the same time_s")
+            del left[n]
+        if rec == "EVENT_ACCEPTED" and ev in ("HIT", "STAGGERED") and npc in state:
+            if ev == "STAGGERED" or state[npc] != "Attack":
+                due[npc] = {"t": t, "line": i, "event": ev, "state": state[npc], "released": False}
+        elif rec == "TOKEN_GRANTED":
+            holds.add(npc)
+            if npc in open_rec:
+                errors.append(f"{where}: {npc} got a token during its recovery (line {open_rec[npc]['line']})")
+        elif rec in ("TOKEN_RELEASED", "TOKEN_EXPIRED"):
+            holds.discard(npc)
+            if npc in due and detail.get("reason") == "attack_interrupted":
+                due[npc]["released"] = True
+        elif rec in ("STATE_INIT", "STATE_CHANGE") and npc:
+            if rec == "STATE_CHANGE" and detail.get("reason") == "attack_interrupted":
+                left[npc] = (t, i)
+            if rec == "STATE_CHANGE" and r["to_state"] == "Dead":
+                open_rec.pop(npc, None)
+                if npc not in died_start or abs(t - died_start[npc]) > tol:
+                    errors.append(f"{where}: {npc} > Dead without RECOVERY_START DIED at the same time_s")
+            state[npc] = r["to_state"]
+        elif rec == "DAMAGE" and tgt in open_rec:
+            errors.append(f"{where}: {tgt} dealt damage to {npc} during its recovery (line {open_rec[tgt]['line']})")
+        elif rec == "RECOVERY_START":
+            action = detail.get("action")
+            if ev == "DIED":
+                died_start[npc] = t
+                due.pop(npc, None)
+                if action != state.get(npc):
+                    errors.append(f"{where}: {npc} action={action}, but its state was {state.get(npc)}")
+                dead_in_attack += action == "Attack"
+                continue
+            d = due.pop(npc, None)
+            if d is None or d["event"] != ev:
+                errors.append(f"{where}: {npc} RECOVERY_START {ev} without an accepted {ev} at the same time_s "
+                              f"that may start it")
+            else:
+                if action != d["state"]:
+                    errors.append(f"{where}: {npc} action={action}, but its state was {d['state']}")
+                if d["state"] == "Attack":
+                    if npc not in left:
+                        errors.append(f"{where}: {npc} recovery from Attack without Attack > WaitCircle "
+                                      f"attack_interrupted before it")
+                    if detail.get("token") == "yes" and not d["released"]:
+                        errors.append(f"{where}: {npc} recovery from Attack without TOKEN_RELEASED attack_interrupted")
+            left.pop(npc, None)
+            if npc in holds:
+                errors.append(f"{where}: {npc} still holds a token after its RECOVERY_START")
+            actions[action] = actions.get(action, 0) + 1
+            if (detail.get("again") == "yes") != (npc in open_rec):
+                errors.append(f"{where}: {npc} again={detail.get('again')}, but a recovery was "
+                              f"{'' if npc in open_rec else 'not '}running")
+            if npc in open_rec:
+                restarts += 1
+                open_rec[npc]["last"] = t
+            else:
+                open_rec[npc] = {"first": t, "last": t, "line": i, "attack": action == "Attack"}
+        elif rec == "RECOVERY_END":
+            o = open_rec.pop(npc, None)
+            if o is None:
+                errors.append(f"{where}: {npc} RECOVERY_END without a running recovery")
+                continue
+            took, stagger = num(detail, "took"), param(params, npc, "StaggerTime")
+            if took is None or abs(took - (t - o["first"])) > 0.01:
+                errors.append(f"{where}: {npc} took={detail.get('took')}, but the recovery started "
+                              f"{t - o['first']:.3f} s before (line {o['line']})")
+            if stagger is None:
+                errors.append(f"{where}: {npc} RECOVERY_END, but no StaggerTime in its PARAMS row")
+            elif t - o["last"] < stagger - tol:
+                errors.append(f"{where}: {npc} RECOVERY_END {t - o['last']:.3f} s after the last RECOVERY_START, "
+                              f"less than StaggerTime {stagger}")
+            if detail.get("state") != state.get(npc):
+                errors.append(f"{where}: {npc} RECOVERY_END state={detail.get('state')}, but its state is {state.get(npc)}")
+            times.append(t - o["first"])
+            if o["attack"]:
+                in_attack.append(t - o["first"])
+    for n, d in due.items():
+        errors.append(f"line {d['line']}: {n} accepted {d['event']} without RECOVERY_START at the same time_s")
+    for n, (_, line) in left.items():
+        errors.append(f"line {line}: {n} attack_interrupted without RECOVERY_START at the same time_s")
+    for n, o in open_rec.items():
+        stagger = param(params, n, "StaggerTime")
+        if stagger is None or end - o["last"] > stagger + STALE_DELAY:
+            errors.append(f"line {o['line']}: {n} recovery never ended, {end - o['last']:.3f} s before the end of the log")
+        else:
+            unfinished += 1
+    total = sum(actions.values())
+    counts["notes"].append(f"recovery: {total} RECOVERY_START after a hit ("
+                           + (", ".join(f"{v} from {k}" for k, v in sorted(actions.items())) or "none")
+                           + f"), {restarts} of them during a recovery; {dead_in_attack} deaths in Attack; "
+                           f"{unfinished} open at the end of the log")
+    for label, v in (("all", times), ("from Attack", in_attack)):
+        if v:
+            counts["notes"].append(f"recovery time {label}: {len(v)} finished, {min(v):.3f} to {max(v):.3f} s, "
+                                   f"median {statistics.median(v):.3f} s; no limit set (T40)")
 
 
 def main():
