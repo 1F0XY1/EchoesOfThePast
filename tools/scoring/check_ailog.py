@@ -122,10 +122,22 @@ one STATE_CHANGE > WaitCircle that has dist= in its detail are checked:
 - circling (report only): WaitCircle stays longer than AttackCooldown that
   left with moves=0 are printed as INFO; nothing is judged;
 - fall-back condition (report only): NOTE fallback_due rows counted per why=.
+
+Commitment-window checks (T31, FR3, scenario 4). The window is the Attack state.
+CanBreakCommitment is read from DT_EventPriority.csv and T_stale from the NPC's
+PARAMS row. Only files with at least one EVENT_QUEUED rule=commitment are checked:
+- no EVENT_ACCEPTED for an NPC in Attack unless the event may break the window;
+- rule=commitment only for an NPC in Attack, and only on an event that may not
+  break the window;
+- every held event later has an EVENT_ACCEPTED or EVENT_EXPIRED row with the same
+  id, or the arbiter was reset, or the log ended before the event could expire
+  (T_stale + STALE_DELAY after it was held);
+- held events by outcome and window lengths are printed as INFO; nothing is judged.
 """
 import argparse
 import csv
 import os
+import statistics
 import sys
 
 REQUIRED = ["time_s", "seq", "run_id", "scenario", "version", "seed", "record",
@@ -158,6 +170,13 @@ def table_pairs(path):
         return {(row["From"].strip(), row["To"].strip()) for row in csv.DictReader(f)}
 
 
+def breaking_events(path):
+    """Events whose CanBreakCommitment is True in DT_EventPriority.csv (T31)."""
+    with open(path, newline="", encoding="utf-8") as f:
+        return {row["---"].strip() for row in csv.DictReader(f)
+                if row["CanBreakCommitment"].strip().lower() == "true"}
+
+
 def parse_detail(detail):
     """'a=1;b=x' -> {'a': '1', 'b': 'x'}; a part without '=' maps to ''."""
     out = {}
@@ -184,7 +203,7 @@ def num(d, key):
         return None
 
 
-def check(path, events, states, allowed, tol=0.001):
+def check(path, events, states, allowed, breaking, tol=0.001):
     errors, warnings = [], []
     counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
               "lose_checked": 0, "search_checked": 0, "DAMAGE": 0, "DEATH": 0,
@@ -435,6 +454,7 @@ def check(path, events, states, allowed, tol=0.001):
     circle_checks(rows, params, errors, counts, tol)
     combat_feel_checks(rows, params, errors, warnings, counts, tol)
     alarm_checks(rows, params, errors, counts, tol)
+    commitment_checks(rows, params, breaking, errors, counts)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -1000,6 +1020,75 @@ def alarm_checks(rows, params, errors, counts, tol):
                                f"{min(heard_lag):.3f} to {max(heard_lag):.3f} s")
 
 
+STALE_DELAY = 0.5  # T31: staleness is checked every 0.25 s, plus a margin for slow frames
+
+
+def commitment_checks(rows, params, breaking, errors, counts):
+    """T31 commitment-window checks, on the rows in file order (line = index + 2).
+    Only files with at least one EVENT_QUEUED rule=commitment are checked, so logs
+    from before T31 still pass. breaking = events that may break a window."""
+    if not any(r["record"] == "EVENT_QUEUED"
+               and parse_detail(r["detail"] or "").get("rule") == "commitment" for r in rows):
+        return
+    counts["held_checked"] = 0
+    state = {}  # npc_id -> last state
+    opened = {}  # npc_id -> time_s it entered Attack
+    windows = []  # lengths of finished windows
+    held = {}  # (npc_id, event id) -> (event, time_s, line)
+    outcome = {"accepted": 0, "expired": 0, "dropped by a reset": 0, "open at the end of the log": 0}
+    end = 0.0
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        end = t
+        rec, npc, ev = r["record"], r["npc_id"], r["event"]
+        detail = parse_detail(r["detail"] or "")
+        key = (npc, detail.get("id"))
+        if rec in ("STATE_INIT", "STATE_CHANGE") and npc:
+            if npc in opened:
+                windows.append(t - opened.pop(npc))
+            if r["to_state"] == "Attack":
+                opened[npc] = t
+            state[npc] = r["to_state"]
+        elif rec == "EVENT_QUEUED" and detail.get("rule") == "commitment":
+            counts["held_checked"] += 1
+            if state.get(npc) != "Attack":
+                errors.append(f"{where}: {npc} {ev} held with rule=commitment in {state.get(npc)}, not in Attack")
+            if ev in breaking:
+                errors.append(f"{where}: {npc} {ev} held with rule=commitment, but it may break a window "
+                              f"(CanBreakCommitment)")
+            held[key] = (ev, t, i)
+        elif rec == "EVENT_ACCEPTED":
+            if state.get(npc) == "Attack" and ev not in breaking:
+                errors.append(f"{where}: {npc} accepted {ev} while in Attack (commitment window, T31)")
+            if held.pop(key, None):
+                outcome["accepted"] += 1
+        elif rec == "EVENT_EXPIRED":
+            if held.pop(key, None):
+                outcome["expired"] += 1
+        elif rec == "EVENT_CLEARED" and "reset" in detail:
+            for k in [k for k in held if k[0] == npc]:
+                del held[k]
+                outcome["dropped by a reset"] += 1
+    for (npc, eid), (ev, t, line) in held.items():
+        stale = param(params, npc, "T_stale")
+        if stale is None:
+            errors.append(f"line {line}: {npc} {ev} (id {eid}) held, but no T_stale in its PARAMS row")
+        elif end - t > stale + STALE_DELAY:
+            errors.append(f"line {line}: {npc} {ev} (id {eid}) held by a window and never accepted, expired "
+                          f"or reset, {end - t:.3f} s before the end of the log")
+        else:
+            outcome["open at the end of the log"] += 1
+    counts["notes"].append(f"commitment: {counts['held_checked']} held events: "
+                           + ", ".join(f"{v} {k}" for k, v in outcome.items()))
+    if windows:
+        counts["notes"].append(f"commitment: {len(windows)} finished windows, {min(windows):.3f} to "
+                               f"{max(windows):.3f} s, median {statistics.median(windows):.3f} s")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("logs", nargs="+")
@@ -1008,13 +1097,15 @@ def main():
     p.add_argument("--tol", type=float, default=0.001,
                    help="seconds a timed row may come early (T20 checks); default 0.001")
     a = p.parse_args()
-    events = table_names(os.path.join(a.tables, "DT_EventPriority.csv"), ["---"])
+    prio = os.path.join(a.tables, "DT_EventPriority.csv")
+    events = table_names(prio, ["---"])
+    breaking = breaking_events(prio)
     trans = os.path.join(a.tables, "DT_AllowedTransitions.csv")
     states = table_names(trans, ["From", "To"])
     allowed = table_pairs(trans)
     lines, failed = [], 0
     for path in a.logs:
-        errors, warnings, n, counts = check(path, events, states, allowed, a.tol)
+        errors, warnings, n, counts = check(path, events, states, allowed, breaking, a.tol)
         status = "OK" if not errors else "ERRORS"
         failed += bool(errors)
         lines.append(f"{path}: {status}, {n} rows, {counts['STATE_INIT']} STATE_INIT, "
@@ -1023,7 +1114,8 @@ def main():
                      f"{counts['DAMAGE']} DAMAGE, {counts['DEATH']} DEATH, "
                      f"{counts['attack_checked']} Attack checks, {counts['cooldown_checked']} cooldown checks, "
                      f"{counts['token_rows']} TOKEN rows"
-                     + (f", {counts['circle_checked']} circle checks" if "circle_checked" in counts else ""))
+                     + (f", {counts['circle_checked']} circle checks" if "circle_checked" in counts else "")
+                     + (f", {counts['held_checked']} held events" if "held_checked" in counts else ""))
         lines += [f"  ERROR {e}" for e in errors[:50]]
         lines += [f"  WARNING {w}" for w in warnings]
         lines += [f"  INFO {x}" for x in counts["notes"]]
