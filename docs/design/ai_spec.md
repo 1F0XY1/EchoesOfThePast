@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-08: minimum dwell time (T32): `T_dwell` is now used; section 3 "Implemented in T32". No parameter value changed.
 - 2026-12-08: commitment windows (T31): events that may not break a window wait in the queue while an NPC is in Attack; section 3 "Implemented in T31". Bekhan's decisions of 8 Dec: held events still expire after `T_stale`, and an alarm for a defender that is already fighting stays queued and expires. Whether a hit can interrupt an attack is still open (section 6). ALLY_DIED skips NPCs without a controller. No parameter changed.
 - 2026-12-05: alarm propagation and cues (T30, sitting 2): section 3 "Implemented in T30" now also describes the group alarm (`BP_DefenderGroup`, `BPC_AlarmCues`), spot shouts, ALLY_DIED on death and the placeholder sounds [F]; the T24 "ALLY_DIED pending" note is marked as done. Log rows in `docs/eval/ai_log_format.md`.
 - 2026-12-05: alarm look-around (T30, Bekhan's decision of 5 Dec): Alert ends in Search at the alarm or ally-death spot (new row `Alert_Search`), and the spot no longer becomes the NPC's post; after the search the NPC returns to its home state. Search time is `T_search` plus a random 0 to 2 s (8 to 10 s) for both searches. A re-sighting from Search shouts like a first sighting. Section 3 "Implemented in T30 (look-around)".
@@ -137,6 +138,16 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - An ALARM for a defender that is already fighting loses to its active ENEMY_SEEN and expires in the queue (`EVENT_EXPIRED`); this is the normal priority rule (Bekhan, 8 Dec). `EVENT_CLEARED reason=engaged` still appears when the alarm is accepted because no stronger event is active.
   - A HIT is accepted in a window but cleared at once (`committed`, see "Committed attacks" above), so at the moment only death interrupts an attack through an event. See the open point in section 6.
   - Test key M (`Lvl_Core_Test`): posts ALARM and ENEMY_SEEN (`test_M`) to every NPC in Attack.
+
+- **Implemented in T32 (minimum dwell time, 8 Dec 2026):**
+  - The priority of a state is the priority of the event that was active when the state was entered (the `priority` of its `STATE_CHANGE` row), or 6 (routine) if there was none (`StatePriority` on `BP_AIC_Base`).
+  - For `T_dwell` after a state change, the arbiter holds events of equal or lower priority (`EVENT_QUEUED rule=dwell`). When the time is over, the queue is evaluated once with the normal rules. A higher-priority event is accepted at once. DIED, STAGGERED and HIT (`CanBreakCommitment` true) are never held. Staleness (`T_stale`) also runs while an event is held.
+  - Changes made without a new event wait for `T_dwell` too (`DwellDone`): Chase to Attack or Wait/circle at the engage radius, Wait/circle to Chase, Wait/circle to Attack, and Alert to Search at the alarm spot. ENEMY_IN_MELEE (priority 2) can still turn a Chase entered with priority 3 into Attack at once.
+  - No dwell time applies to leaving Attack (the commitment window governs it), to Dead, and to the state at spawn. When an attack ends, the queue is evaluated before the dwell time of the next state starts, as in T31.
+  - Effect on the fight: a defender that has just spotted an enemy inside the engage radius starts its attack or its waiting up to `T_dwell` later than before.
+  - Limit: a target that stays on the engage radius can still cause changes between Chase and Wait/circle, but not faster than `T_dwell`. A distance margin is not built.
+  - `T_dwell` = 0 switches the rule off.
+  - Test key R (`Lvl_Core_Test`): posts NOISE, NOISE, ALARM, ALARM (`test_R1` to `test_R4`) to D02, 0.1 s apart.
 
 - **Recovery protocol for interrupted actions:**
   1. Cancel the move request.

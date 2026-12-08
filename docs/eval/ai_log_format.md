@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-08: minimum dwell time (T32): `EVENT_QUEUED` `rule=dwell`, `EVENT_POSTED` free text `test_R1` to `test_R4` (3.1); dwell checks (3.10); SC1 and SC3 rows updated (section 4). No new record and no new `PARAMS` key.
 - 2026-12-08: commitment windows (T31): `EVENT_QUEUED` `rule=commitment` and `behind=None`, `EVENT_POSTED` free text `test_M` (3.1); commitment checks (3.9); SC4 row updated (section 4). No new record and no new `PARAMS` key. ALLY_DIED is no longer sent to an NPC without a controller (the test dummy), which never wrote a row.
 - 2026-12-05: alarm propagation and cues (T30): records `ALARM_RAISED` and `SHOUT` (section 3); keys `group`, `why`, `loudness`, `range`, `sound`, `dedupe`, `cue`, `marker`, `goal` (3.1); `EVENT_POSTED` free text `heard;tag=Alarm`, `heard;tag=Alarm;goal=target`, `self;why=test`, `ally_spotted;by=<id>`, `ally_died` (3.1); ALLY_DIED is now posted on death; reason `spot_reached` (Alert > Search look-around), `position_reached` and `alert_done` now only as a fall-back (3.2); T30 checks (3.8). Search lasts `T_search` plus a random 0 to 2 s.
 - 2026-12-03: combat feel (T29a, T29b, T28c, T31 early, attack queue; task D): records `ENGAGED`, `ENGAGE_END`, `QUEUE_POS` (section 3); keys `settles`, `shuffles`, `prefr`, `bear`, `extra`, `prio`, `pos`, `ready_slot`, `until`, `first` (3.1); codes `committed`, `engaged_extra`, `player_hit`, engage end reasons and burst `end` values (3.2); checks in 3.7; 3.6 is in the script; SC4 and SC5 rows updated (section 4). New `PARAMS` keys for T29b, T28c and the queue.
@@ -62,7 +63,7 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `NOTE` | Test keys, `BPC_AttackTokens` Begin Play (T28) and `CheckFallBackCondition` (T29: `fallback_due;...`, at most once per WaitCircle stay) | npc_id, target_id (fall-back condition), detail |
 | `EVENT_POSTED` | Arbiter `PostEvent` (T18) | event, priority, target_id (source), detail: `id=...;dist=...;<free text>` |
 | `EVENT_ACCEPTED` | Arbiter (T18): the event becomes the active event | event, priority, target_id, detail: `id=...` |
-| `EVENT_QUEUED` | Arbiter (T18): the event loses to the active event and waits. Since T31 also: the NPC is in a commitment window (Attack) and the event may not break it (`rule=commitment`) | event, priority, target_id, detail: `id=...;behind=<active event>;rule=...` |
+| `EVENT_QUEUED` | Arbiter (T18): the event loses to the active event and waits. Since T31 also: the NPC is in a commitment window (Attack) and the event may not break it (`rule=commitment`). Since T32 also: the NPC is inside the minimum dwell time of its state (`rule=dwell`) | event, priority, target_id, detail: `id=...;behind=<active event>;rule=...` |
 | `EVENT_EXPIRED` | Arbiter, staleness (T18): a queued event older than `T_stale` is dropped | event, priority, target_id, detail: `id=...;age=...` |
 | `EVENT_PREEMPTED` | Arbiter (T18): the active event is replaced and discarded | event (the old one), priority, target_id, detail: `id=...;by=<new event>;rule=...` |
 | `EVENT_CLEARED` | Arbiter `ClearActiveEvent` and `ResetArbiter` (T18) | `ClearActiveEvent`: event, priority, target_id of the cleared event, detail: `id=...;reason=...`. `ResetArbiter`: event, priority and target_id empty, detail: `reset;reason=...;dropped=n` |
@@ -99,7 +100,7 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `age` | `EVENT_EXPIRED` | Seconds since the event was posted. Staleness is checked every 0.25 s, so `age` can be up to about 0.25 s above `T_stale` |
 | `by` | `EVENT_PREEMPTED` | Event type of the new event that replaced this one |
 | `behind` | `EVENT_QUEUED` | Event type of the active event this one lost to. With `rule=commitment` (T31) it is the active event at that moment, or `None` when there is none (for example after a hit was cleared as `committed`) |
-| `rule` | `EVENT_PREEMPTED`, `EVENT_QUEUED` | Which rule decided: `priority` (lower number wins), `recent` (same priority, posted in a later frame wins), `nearest` (same priority and frame, smaller `dist` wins), `order` (same priority, frame and distance, posted first wins). `order` has not appeared in a log yet. `commitment` (`EVENT_QUEUED` only, T31): the NPC is in Attack and `CanBreakCommitment` of the event is false in `DT_EventPriority`, so it waits whatever its priority |
+| `rule` | `EVENT_PREEMPTED`, `EVENT_QUEUED` | Which rule decided: `priority` (lower number wins), `recent` (same priority, posted in a later frame wins), `nearest` (same priority and frame, smaller `dist` wins), `order` (same priority, frame and distance, posted first wins). `order` has not appeared in a log yet. `commitment` (`EVENT_QUEUED` only, T31): the NPC is in Attack and `CanBreakCommitment` of the event is false in `DT_EventPriority`, so it waits whatever its priority. `dwell` (`EVENT_QUEUED` only, T32): less than `T_dwell` has passed since the NPC's last `STATE_CHANGE`, and the event's priority is equal to or lower than that of the state |
 | `reason` | `EVENT_CLEARED` | Why the event was cleared or the arbiter reset (for example `test_U`, `test_Y` from the test keys) |
 | `reset` | `EVENT_CLEARED` | Flag (no value): the row comes from `ResetArbiter`, not `ClearActiveEvent` |
 | `dropped` | `EVENT_CLEARED` (reset) | Number of queued events dropped by the reset |
@@ -129,7 +130,7 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `goal` | `EVENT_POSTED` ALARM (T30) | `goal=target`: the event location is the raiser's target position at the alarm moment (the player's last seen position), not the raiser's position |
 | `why`, `ratio`, `K`, `enemies`, `allies`, `health`, `H_low` | `NOTE` `fallback_due` (T29) | Fall-back condition: `why=outnumbered` (enemy-to-ally ratio within `EngageRadius` above `K`; the NPC itself counts as an ally) or `why=low_health` (health fraction below `H_low`). Logged only; the Fall back state comes in T51 |
 
-Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Since T30: `heard;tag=Alarm` (ALARM from hearing the group alarm, location = the raiser), `heard;tag=Alarm;goal=target` (location = the raiser's target), `self;why=test` (ALARM posted to D02 itself by key C), `ally_spotted;by=<id>` (ENEMY_SEEN for the raiser's target, posted to an NPC that heard the alarm while in Search; the NPC did not see the target itself), `ally_died` (ALLY_DIED posted on a death, source = the dead NPC). Since T31: `test_M` (ALARM and ENEMY_SEEN posted by key M in `Lvl_Core_Test` to every NPC that is in Attack, source = the player). Scripts should not rely on this text, except `check_ailog.py`, which reads `ally_spotted` (section 3.8).
+Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Since T30: `heard;tag=Alarm` (ALARM from hearing the group alarm, location = the raiser), `heard;tag=Alarm;goal=target` (location = the raiser's target), `self;why=test` (ALARM posted to D02 itself by key C), `ally_spotted;by=<id>` (ENEMY_SEEN for the raiser's target, posted to an NPC that heard the alarm while in Search; the NPC did not see the target itself), `ally_died` (ALLY_DIED posted on a death, source = the dead NPC). Since T31: `test_M` (ALARM and ENEMY_SEEN posted by key M in `Lvl_Core_Test` to every NPC that is in Attack, source = the player). Since T32: `test_R1` to `test_R4` (NOISE, NOISE, ALARM, ALARM posted by key R to D02, source = the player). Scripts should not rely on this text, except `check_ailog.py`, which reads `ally_spotted` (section 3.8).
 
 On `EVENT_POSTED` ENEMY_IN_MELEE (T27) the detail shows `dist=` twice: once from the arbiter (distance to the source) and once from `MeleeCheck` (distance to the target). Both are distances in cm; scripts should read the first.
 
@@ -328,15 +329,30 @@ The window is the Attack state: it opens at `STATE_CHANGE` > Attack and closes a
 
 A held event that is accepted when the window closes has the same time_s as the `STATE_CHANGE` that leaves Attack.
 
+### 3.10 Minimum dwell time checks in `check_ailog.py` (T32, 8 Dec 2026)
+
+The dwell time starts at a `STATE_CHANGE` and lasts `T_dwell` (from the NPC's `PARAMS` row). The priority of a state is the `priority` of the `STATE_CHANGE` that entered it, or 6 if it is empty. The rules are judged only in files with at least one `EVENT_QUEUED` `rule=dwell`, so older logs still pass; `--dwell` applies them to any file. No evaluation threshold is set here (T40).
+
+| Rule | Result if broken |
+|---|---|
+| A `STATE_CHANGE` less than `T_dwell` after the NPC's previous one, unless its event has a higher priority than the state it leaves, it leaves Attack, or it goes to Dead. The spawn state has no dwell time | error |
+| `EVENT_ACCEPTED` during the dwell time of an event of equal or lower priority, unless `CanBreakCommitment` is true or an attack ended at the same time_s | error |
+| `rule=dwell` outside a dwell time, or on an event that does not have to wait | error |
+| A held event without a later `EVENT_ACCEPTED` or `EVENT_EXPIRED`, an arbiter reset, or the end of the log (as in 3.9) | error |
+| State reversals (A > B > A) with B shorter than `T_dwell`; printed for every file | INFO only |
+| Held events by outcome; state changes inside `T_dwell` by a higher priority | INFO only |
+
+A run in which no event was held has no `rule=dwell` row. Use `--dwell` for such a run of the T32 build.
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
 
 | Scenario | Rows it relies on |
 |---|---|
-| SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s` |
+| SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s`; since T32 state reversals within `T_dwell` (3.10) |
 | SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
-| SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame |
+| SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame; since T32 `EVENT_QUEUED` `rule=dwell` and state reversals within `T_dwell` (3.10) |
 | SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27). Since T31 (3 Dec 2026) a hit no longer interrupts an attacking NPC (`EVENT_CLEARED` `committed`); interruptions of attacks now come from death, a dead target or the lease watchdog. Whether SC4 needs hit interruptions is to be checked against the signed proposal. Since 8 Dec 2026 (T31) events that arrive during an attack are `EVENT_QUEUED` `rule=commitment`, followed by `EVENT_ACCEPTED` or `EVENT_EXPIRED` (3.9) |
 | SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED`; since 3 Dec 2026 also `TOKEN_RENEWED` (hold length), `prio` and `ENGAGED`/`ENGAGE_END` (engaged NPC first), `QUEUE_POS` (queue order) and `hits`/`burst` (attacks per token) |
 | All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |

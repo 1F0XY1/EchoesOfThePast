@@ -133,6 +133,22 @@ PARAMS row. Only files with at least one EVENT_QUEUED rule=commitment are checke
   id, or the arbiter was reset, or the log ended before the event could expire
   (T_stale + STALE_DELAY after it was held);
 - held events by outcome and window lengths are printed as INFO; nothing is judged.
+
+Minimum dwell time checks (T32, FR3, scenarios 1 and 3). T_dwell is read from the
+NPC's PARAMS row and event priorities from the rows. The priority of a state is the
+priority of the event in the STATE_CHANGE that entered it (ROUTINE = 6 if none).
+Judged only in files with at least one EVENT_QUEUED rule=dwell, or with --dwell:
+- no STATE_CHANGE less than T_dwell (+ --tol) after the NPC's previous STATE_CHANGE,
+  unless its event has a higher priority than the state it leaves, it ends Attack
+  (commitment window, T31) or it goes to Dead. The spawn state has no dwell time;
+- no EVENT_ACCEPTED of an event of equal or lower priority during the dwell time,
+  except priority 1 events (CanBreakCommitment) and the queue evaluated at the
+  moment an attack ends (same time_s as Attack > ...);
+- rule=dwell only during a dwell time, and only on an event that has to wait;
+- every event held with rule=dwell is later accepted, expired or reset, or the log
+  ended before it could expire (as for rule=commitment).
+Report only, in every file (INFO): state reversals (A > B > A) with B shorter than
+T_dwell, the "oscillations" metric of the proposal; scoring belongs to T40 and T41.
 """
 import argparse
 import csv
@@ -203,7 +219,7 @@ def num(d, key):
         return None
 
 
-def check(path, events, states, allowed, breaking, tol=0.001):
+def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
     errors, warnings = [], []
     counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
               "lose_checked": 0, "search_checked": 0, "DAMAGE": 0, "DEATH": 0,
@@ -455,6 +471,7 @@ def check(path, events, states, allowed, breaking, tol=0.001):
     combat_feel_checks(rows, params, errors, warnings, counts, tol)
     alarm_checks(rows, params, errors, counts, tol)
     commitment_checks(rows, params, breaking, errors, counts)
+    dwell_checks(rows, params, breaking, errors, counts, tol, dwell)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -1089,6 +1106,93 @@ def commitment_checks(rows, params, breaking, errors, counts):
                                f"{max(windows):.3f} s, median {statistics.median(windows):.3f} s")
 
 
+ROUTINE = 6  # T32: priority of a state entered without an active event
+
+
+def dwell_checks(rows, params, breaking, errors, counts, tol, force=False):
+    """T32 minimum dwell time checks, on the rows in file order (line = index + 2).
+    Judged only in files with at least one EVENT_QUEUED rule=dwell or with --dwell, so
+    logs from before T32 still pass. Reversals within T_dwell are always reported."""
+    judge = force or any(r["record"] == "EVENT_QUEUED"
+                         and parse_detail(r["detail"] or "").get("rule") == "dwell" for r in rows)
+    entered = {}  # npc_id -> (time_s, priority, from_state, to_state) of its last STATE_CHANGE
+    held = {}  # (npc_id, event id) -> (event, time_s, line)
+    outcome = {"accepted": 0, "expired": 0, "dropped by a reset": 0, "open at the end of the log": 0}
+    n_held, early, reversals, end = 0, 0, {}, 0.0
+    found = []
+
+    def waits(npc, ev, prio, t):
+        """True if the event has to wait for the dwell time of the NPC's state at time t."""
+        last, t_dwell = entered.get(npc), param(params, npc, "T_dwell")
+        return (last is not None and t_dwell is not None and last[3] not in ("Attack", "Dead")
+                and ev not in breaking and prio >= last[1] and t - last[0] < t_dwell - tol)
+
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+            prio = int(r["priority"]) if r["priority"] else ROUTINE
+        except (TypeError, ValueError):
+            continue
+        end = t
+        rec, npc, ev = r["record"], r["npc_id"], r["event"]
+        detail = parse_detail(r["detail"] or "")
+        key = (npc, detail.get("id"))
+        last = entered.get(npc)
+        if rec == "STATE_CHANGE" and npc:
+            t_dwell = param(params, npc, "T_dwell")
+            if t_dwell is None:
+                found.append(f"{where}: {npc} STATE_CHANGE, but no T_dwell in its PARAMS row")
+            elif last is not None and t - last[0] < t_dwell - tol:
+                frm, to = r["from_state"], r["to_state"]
+                if to == last[2]:
+                    k = f"{to} > {frm} > {to}"
+                    reversals[k] = reversals.get(k, 0) + 1
+                if frm != "Attack" and to != "Dead":
+                    if prio < last[1]:
+                        early += 1
+                    else:
+                        found.append(f"{where}: {npc} {frm} > {to} {t - last[0]:.3f} s after entering {frm}, "
+                                     f"less than T_dwell {t_dwell}, and {ev or 'no event'} (priority {prio}) is "
+                                     f"not above the state's priority {last[1]}")
+            entered[npc] = (t, prio, r["from_state"], r["to_state"])
+        elif rec == "EVENT_QUEUED" and detail.get("rule") == "dwell":
+            n_held += 1
+            if not waits(npc, ev, prio, t):
+                found.append(f"{where}: {npc} {ev} held with rule=dwell, but it did not have to wait")
+            held[key] = (ev, t, i)
+        elif rec == "EVENT_ACCEPTED":
+            if waits(npc, ev, prio, t) and not (last[2] == "Attack" and abs(t - last[0]) <= tol):
+                found.append(f"{where}: {npc} accepted {ev} (priority {prio}) {t - last[0]:.3f} s after entering "
+                             f"{last[3]} (priority {last[1]}), inside T_dwell")
+            if held.pop(key, None):
+                outcome["accepted"] += 1
+        elif rec == "EVENT_EXPIRED":
+            if held.pop(key, None):
+                outcome["expired"] += 1
+        elif rec == "EVENT_CLEARED" and "reset" in detail:
+            for k in [k for k in held if k[0] == npc]:
+                del held[k]
+                outcome["dropped by a reset"] += 1
+    counts["notes"].append(f"dwell: {sum(reversals.values())} state reversals within T_dwell"
+                           + "".join(f"; {v} x {k}" for k, v in sorted(reversals.items())))
+    if not judge:
+        counts["notes"].append("dwell: rules not checked (no rule=dwell in this file; --dwell checks anyway)")
+        return
+    for (npc, eid), (ev, t, line) in held.items():
+        stale = param(params, npc, "T_stale")
+        if stale is None:
+            found.append(f"line {line}: {npc} {ev} (id {eid}) held, but no T_stale in its PARAMS row")
+        elif end - t > stale + STALE_DELAY:
+            found.append(f"line {line}: {npc} {ev} (id {eid}) held by the dwell time and never accepted, "
+                         f"expired or reset, {end - t:.3f} s before the end of the log")
+        else:
+            outcome["open at the end of the log"] += 1
+    errors.extend(found)
+    counts["notes"].append(f"dwell: {n_held} held events: " + ", ".join(f"{v} {k}" for k, v in outcome.items())
+                           + f"; {early} state changes inside T_dwell by a higher priority")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("logs", nargs="+")
@@ -1096,6 +1200,8 @@ def main():
     p.add_argument("--report", help="write the report to this NEW file")
     p.add_argument("--tol", type=float, default=0.001,
                    help="seconds a timed row may come early (T20 checks); default 0.001")
+    p.add_argument("--dwell", action="store_true",
+                   help="apply the T32 dwell rules even if no event was held (logs of the T32 build)")
     a = p.parse_args()
     prio = os.path.join(a.tables, "DT_EventPriority.csv")
     events = table_names(prio, ["---"])
@@ -1105,7 +1211,7 @@ def main():
     allowed = table_pairs(trans)
     lines, failed = [], 0
     for path in a.logs:
-        errors, warnings, n, counts = check(path, events, states, allowed, breaking, a.tol)
+        errors, warnings, n, counts = check(path, events, states, allowed, breaking, a.tol, a.dwell)
         status = "OK" if not errors else "ERRORS"
         failed += bool(errors)
         lines.append(f"{path}: {status}, {n} rows, {counts['STATE_INIT']} STATE_INIT, "
