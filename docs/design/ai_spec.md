@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-05: alarm propagation and cues (T30, sitting 2): section 3 "Implemented in T30" now also describes the group alarm (`BP_DefenderGroup`, `BPC_AlarmCues`), spot shouts, ALLY_DIED on death and the placeholder sounds [F]; the T24 "ALLY_DIED pending" note is marked as done. Log rows in `docs/eval/ai_log_format.md`.
 - 2026-12-05: alarm look-around (T30, Bekhan's decision of 5 Dec): Alert ends in Search at the alarm or ally-death spot (new row `Alert_Search`), and the spot no longer becomes the NPC's post; after the search the NPC returns to its home state. Search time is `T_search` plus a random 0 to 2 s (8 to 10 s) for both searches. A re-sighting from Search shouts like a first sighting. Section 3 "Implemented in T30 (look-around)".
 - 2026-12-03: combat feel (tasks A to D): calm circling (T29a), attack bursts with lease renewal (T28a, T28b), irregular ring with a 10 m fight stage (T29b), engaged defender (T28c), committed attacks (T31, done early) and the attack queue with early approach; section 3 "Implemented in T28a to T31"; `EngageRadius` 500 to 1000 cm and `CircleRadiusMax` 450 to 750 cm; 16 new parameters (section 4). Start values, not results.
 - 2026-12-02: wait/circle state (T29), section 3 "Implemented in T29"; T27 and T28 "until T29" notes marked as replaced; five circle parameters (section 4).
@@ -69,12 +70,19 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - `BPC_MeleeTrace` runs a sphere trace that follows a bone or socket of the weapon while the `ANS_WeaponTrace` notify state is active. Each actor is hit at most once per swing, and only enemies (`IsEnemy`) are damaged.
   - Dead in T24: `SetAIState(Dead)`, stop movement and the behavior tree, reset the arbiter (`EVENT_CLEARED` with `reset;reason=dead`), and no more perception.
   - `HIT` is not posted yet; that comes in T27.
-  - Posting `ALLY_DIED` on death to living NPCs of the same faction (filtered by `R_alarm` when it arrives) is **pending** (open question 7 in the T24 plan).
+  - Posting `ALLY_DIED` on death to living NPCs of the same faction (filtered by `R_alarm` when it arrives) was pending here (open question 7 in the T24 plan); **done in T30** (see below).
 - **Implemented in T20 (Chase and Search):**
   - ENEMY_SEEN moves Patrol, Hold post, Investigate and Alert to Chase (`enemy_seen;target=`), and Search back to Chase (`enemy_resighted;target=`). The target goes to the Blackboard key `TargetActor`.
   - Chase becomes Search when the target has been out of sight for `T_lose` (`sight_lost`). The check runs 0.2 s after a SIGHT_LOST of the target (`CheckTargetSight`), so the change comes about `T_lose` + 0.2 s after the loss. If another enemy is in sight at that moment, ENEMY_SEEN is posted for it instead (`retarget`).
   - Search visits random reachable points within `R_search` of the last known location and returns to the home state after `T_search` (`search_timeout`); the ENEMY_SEEN of the chase is then cleared (`search_done`).
   - One `HasSight` flag per NPC; a sighting of a non-target while the target is still seen does not change the target. Per-target sight is T35.
+- **Implemented in T30 (alarm propagation and cues):**
+  - Group: each defender has a group (`BP_DefenderGroup`, in `Lvl_Core_Test` group `G1` with D01 to D05). The group holds the alarm claim (`ClaimAlarm`, see the dedupe below) and the alarm sounds.
+  - Spotting: `BPC_AlarmCues` reacts when its NPC changes to Chase with a reason starting with `enemy_`. It tries to raise the group alarm (`TryAlarm`): if the group accepts the claim, the group plays its alarm sound at the raiser, the raiser reports a hearing noise with tag `Alarm` and range `R_alarm`, and `ALARM_RAISED` is logged. The NPC then shouts (`ShoutSpot`): shout sound, a marker over its head (`!!` if it raised the alarm, `!` if not) and a `SHOUT` row.
+  - Hearing: an NPC that hears the `Alarm` noise calls `AlarmHeard` (see "Alarm goal" below), which posts ALARM or, for a searcher, ENEMY_SEEN. ALARM is filtered by `R_alarm` and the engaged rule as in T19.
+  - Ally death: when an NPC changes to Dead, `BPC_AlarmCues.PostAllyDied` posts ALLY_DIED (source = the dead NPC, location = its position) to every living NPC of the same faction (not for faction `Civilian` or `None`). Each receiver filters it by `R_alarm`. Open question 3 (whether `R_alarm` applies to ALLY_DIED) is still to be confirmed.
+  - Test key C (`Lvl_Core_Test`): D02 raises the group alarm (`why=test`), shouts `!!` and gets ALARM itself (`self;why=test`), so D02 also runs Alert and the look-around.
+  - Sounds: the horn and drum (group) and the shout (NPC) are placeholder sounds made in this project by `tools/audio/make_placeholder_sounds.py` (synthesised, no third-party material; `asset_register.csv` rows A04 to A06). They are generic stand-ins [F], not a claim about the instruments or calls used in 840 (open question Q14), and are replaced in the audio pass (T88). Attenuation: `SA_Alarm` (inner radius 500 cm, falloff 2500 cm) and `SA_Shout` (200 cm, 1300 cm). The log writes `sound=no` when no sound is set.
 - **Implemented in T30 (look-around after an alarm or ally death):**
   - When an NPC in Alert reaches the event spot (`OnStateActionDone`), it goes Alert > Search (`spot_reached`) with the search centre at its own location. Search then works as in T20: random reachable points within `R_search`, then the home state (`search_timeout`), and the ALARM or ALLY_DIED event is cleared (`search_done`).
   - The spot no longer becomes the NPC's post, so an NPC with a post walks back to its own post and a patrolling NPC goes on with its route from the nearest point.

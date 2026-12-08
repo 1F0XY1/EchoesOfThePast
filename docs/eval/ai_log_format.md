@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-05: alarm propagation and cues (T30): records `ALARM_RAISED` and `SHOUT` (section 3); keys `group`, `why`, `loudness`, `range`, `sound`, `dedupe`, `cue`, `marker`, `goal` (3.1); `EVENT_POSTED` free text `heard;tag=Alarm`, `heard;tag=Alarm;goal=target`, `self;why=test`, `ally_spotted;by=<id>`, `ally_died` (3.1); ALLY_DIED is now posted on death; reason `spot_reached` (Alert > Search look-around), `position_reached` and `alert_done` now only as a fall-back (3.2); T30 checks (3.8). Search lasts `T_search` plus a random 0 to 2 s.
 - 2026-12-03: combat feel (T29a, T29b, T28c, T31 early, attack queue; task D): records `ENGAGED`, `ENGAGE_END`, `QUEUE_POS` (section 3); keys `settles`, `shuffles`, `prefr`, `bear`, `extra`, `prio`, `pos`, `ready_slot`, `until`, `first` (3.1); codes `committed`, `engaged_extra`, `player_hit`, engage end reasons and burst `end` values (3.2); checks in 3.7; 3.6 is in the script; SC4 and SC5 rows updated (section 4). New `PARAMS` keys for T29b, T28c and the queue.
 - 2026-12-02: attack bursts (T28a, task B): record `TOKEN_RENEWED` (section 3); `held` now counts from the last grant or renewal; `attack_done`/`attack_interrupted` carry `hits`, `burst`, `end` (3.2); new `PARAMS` keys `CircleHoldTime`, `CircleShuffleDeg`, `CircleBandTol` (T29a), `BurstPattern` (values separated by `|`), `BurstGap`, `BurstReach`; leaving WaitCircle adds `settles`, `shuffles` (T29a).
 - 2026-12-02: wait/circle (T29): NOTE `fallback_due` (section 3); keys `dist`, `moves` and the fall-back keys (3.1); reason codes `cooldown;target=`, `approach_failed`, `fallback_due`, and `dist`/`moves` on `token_granted`, `no_token`, `target_left_range`, decided at `EngageRadius` (3.2); token checks now in the script (3.5); proposed T29 checks (3.6). New `PARAMS` keys `CircleRadiusMin`, `CircleRadiusMax`, `CircleStepDeg`, `CircleSpacing`, `CircleSpeed`.
@@ -76,6 +77,8 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `TOKEN_RENEWED` | `BPC_AttackTokens.RenewLease` (T28a), called by `BP_AIC_Base.RenewMyToken` at the start of every swing of a burst: the holder's lease starts again | npc_id, role = the holder, target_id = the target, detail: `reason=hit;hit=<n>;age=<s since last grant or renewal>;holders=n;max=n;leases=on\|off` |
 | `ENGAGED` | `BPC_AttackTokens.SetEngaged` on the target (T28c), called from `BP_AIC_Base.MarkEngagedBy` when the player's hit damages a living NPC | npc_id = the engaged NPC, target_id = the target, detail: `reason=player_hit;until=<game s>;first=<game s>;prio=on\|off`. Every hit writes a row (a refresh keeps `first`) |
 | `ENGAGE_END` | `BPC_AttackTokens.EndEngaged` (T28c), from `CheckEngaged` (run at every token request) or `SetEngaged` | npc_id = the NPC that stops being engaged, target_id = the target, detail: `reason=timeout\|max\|dead\|left_range\|replaced;held=<s>`. Because it is checked at the next request it can come a little after `until` |
+| `ALARM_RAISED` | `BPC_AlarmCues.TryAlarm` (T30), when the NPC's group (`BP_DefenderGroup.ClaimAlarm`) accepts the claim: on a change to Chase whose reason starts with `enemy_`, or from test key C | npc_id, role = the raiser, target_id = the raiser's target (`Player`; empty for key C), event empty, detail: `group=<id>;why=enemy_seen\|test;loudness=<R_alarm / hearing range>;range=<R_alarm cm>;sound=yes\|no;dedupe=<s>`. The same moment the raiser reports a hearing noise with tag `Alarm` and range `R_alarm`. `sound=no` when the group has no horn or drum sound set. Logs of the first T30 build (before the dedupe fix of 5 Dec) have `cooldown=` instead of `dedupe=` |
+| `SHOUT` | `BPC_AlarmCues.ShoutSpot` (T30), on the same change to Chase (and with key C) | npc_id, role = the shouter, target_id = its target, detail: `cue=spot;marker=!\|!!;sound=yes\|no`. `!!` = this NPC also raised the group alarm (an `ALARM_RAISED` row at the same time_s), `!` = the group alarm was already raised (inside `dedupe`) or the NPC has no group. `sound=no` when the NPC has no shout sound set |
 | `QUEUE_POS` | `BP_AIC_Base.UpdateQueue` (attack queue), from `MeleeCheck` while in WaitCircle, only when the NPC's place changes | npc_id, role = the NPC, target_id = the target, detail: `pos=<n>;ready_slot=0\|1`; `pos` counts from 1 (1 = next to attack), `pos=0` = not in the queue (no request yet, or in `AttackCooldown`); `ready_slot=1` for places up to `ReadyCount` |
 
 The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
@@ -120,9 +123,12 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `until`, `first` | `ENGAGED` (T28c) | Game time when the engagement ends unless refreshed, and game time of the first hit of this engagement |
 | `held` | `ENGAGE_END` (T28c) | Seconds from the first hit to the end of the engagement |
 | `pos`, `ready_slot` | `QUEUE_POS` (attack queue) | See section 3 |
+| `group`, `why`, `loudness`, `range`, `sound`, `dedupe` | `ALARM_RAISED` (T30) | Group id (for example `G1`); `enemy_seen` (a spotting) or `test` (key C); noise loudness and range of the alarm noise; whether a horn or drum sound was played; `AlarmDedupe` of the group in seconds (no other raise for the group within this time) |
+| `cue`, `marker`, `sound` | `SHOUT` (T30) | `cue=spot` (the only cue so far); the marker shown over the NPC (`!` or `!!`); whether a shout sound was played |
+| `goal` | `EVENT_POSTED` ALARM (T30) | `goal=target`: the event location is the raiser's target position at the alarm moment (the player's last seen position), not the raiser's position |
 | `why`, `ratio`, `K`, `enemies`, `allies`, `health`, `H_low` | `NOTE` `fallback_due` (T29) | Fall-back condition: `why=outnumbered` (enemy-to-ally ratio within `EngageRadius` above `K`; the NPC itself counts as an ally) or `why=low_health` (health fraction below `H_low`). Logged only; the Fall back state comes in T51 |
 
-Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Scripts should not rely on this text.
+Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Since T30: `heard;tag=Alarm` (ALARM from hearing the group alarm, location = the raiser), `heard;tag=Alarm;goal=target` (location = the raiser's target), `self;why=test` (ALARM posted to D02 itself by key C), `ally_spotted;by=<id>` (ENEMY_SEEN for the raiser's target, posted to an NPC that heard the alarm while in Search; the NPC did not see the target itself), `ally_died` (ALLY_DIED posted on a death, source = the dead NPC). Scripts should not rely on this text, except `check_ailog.py`, which reads `ally_spotted` (section 3.8).
 
 On `EVENT_POSTED` ENEMY_IN_MELEE (T27) the detail shows `dist=` twice: once from the arbiter (distance to the source) and once from `MeleeCheck` (distance to the target). Both are distances in cm; scripts should read the first.
 
@@ -137,12 +143,13 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `init_patrol` | `STATE_INIT` | Spawn state Patrol (the NPC has a patrol route) | yes |
 | `init_post` | `STATE_INIT` | Spawn state Hold post (no route; the placement location and rotation are the post) | yes |
 | `noise` | `STATE_CHANGE` | Patrol or Hold post > Investigate on a NOISE event | yes |
-| `ALARM`, `ALLY_DIED` | `STATE_CHANGE` | > Alert on a group event within `R_alarm`; the code is the event name | `ALARM` yes, `ALLY_DIED` not yet |
+| `ALARM`, `ALLY_DIED` | `STATE_CHANGE` | > Alert on a group event within `R_alarm`; the code is the event name | yes (both by 5 Dec) |
 | `investigate_timeout` | `STATE_CHANGE` | Investigate > home state (Patrol or Hold post) after `T_investigate` | yes |
-| `position_reached` | `STATE_CHANGE` | Alert > Hold post on arrival; the arrival point becomes the new post | yes |
+| `position_reached` | `STATE_CHANGE` | Alert > Hold post on arrival; the arrival point becomes the new post. Since T30 only a fall-back, when Alert > Search is refused | yes (before T30) |
+| `spot_reached` | `STATE_CHANGE` | Alert > Search on arrival at the alarm or ally-death spot (T30 look-around); the search centre is the NPC's own location, and the NPC keeps its post or route | yes (5 Dec) |
 | `test_illegal` | `ILLEGAL_TRANSITION` | Forced illegal change from test key H (Patrol or Hold post > Attack) | yes |
 | `investigate_done` | `EVENT_CLEARED` | The NOISE is cleared after Investigate ended | yes |
-| `alert_done` | `EVENT_CLEARED` | The ALARM or ALLY_DIED is cleared after Alert > Hold post | yes |
+| `alert_done` | `EVENT_CLEARED` | The ALARM or ALLY_DIED is cleared after Alert > Hold post (since T30 only in the fall-back; normally the event is cleared with `search_done`) | yes |
 | `out_of_range` | `EVENT_CLEARED` | Group event farther than `R_alarm`; no state change | yes |
 | `engaged` | `EVENT_CLEARED` | Group event while the NPC is engaged with a valid target (priority 4 rule); no state change | not yet |
 | `enemy_in_sight` | `EVENT_CLEARED` | NOISE while the NPC has sight of an enemy; no state change | not yet |
@@ -153,8 +160,8 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `enemy_seen;target=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate or Alert > Chase on ENEMY_SEEN (T20) | yes |
 | `enemy_resighted;target=<id>` | `STATE_CHANGE` | Search > Chase when the enemy is seen again (T20) | yes |
 | `sight_lost;lost_s=<s>` | `STATE_CHANGE` | Chase > Search after `T_lose` without sight (T20). Also used after `attacked;by=` when the NPC never saw the attacker (T27) | yes |
-| `search_timeout` | `STATE_CHANGE` | Search > home state after `T_search` (T20) | yes |
-| `search_done` | `EVENT_CLEARED` | The ENEMY_SEEN of the chase is cleared when Search ends (T20) | yes |
+| `search_timeout` | `STATE_CHANGE` | Search > home state after `T_search` (T20). Since T30 after `T_search` plus a random 0 to 2 s, both after a lost target and after the look-around | yes |
+| `search_done` | `EVENT_CLEARED` | The ENEMY_SEEN of the chase is cleared when Search ends (T20); since T30 also the ALARM or ALLY_DIED of a look-around | yes |
 | `retarget` | `EVENT_POSTED` (free text) | ENEMY_SEEN posted by `CheckTargetSight` for another enemy in sight when the target is lost (T20) | not yet |
 | `enemy_in_melee;target=<id>` | `STATE_CHANGE` | Chase > Attack on ENEMY_IN_MELEE (T27) | yes |
 | `attack_done` | `STATE_CHANGE` | Attack > WaitCircle after a finished swing (T27) | yes |
@@ -187,7 +194,7 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `player_hit` | `ENGAGED` | A player hit made the NPC the engaged one (T28c) | yes (3 Dec) |
 | `timeout`, `max`, `dead`, `left_range`, `replaced` | `ENGAGE_END` | Engagement ended: `EngageTime` passed, `EngageMax` reached, the NPC died, it is beyond `EngageRadius`, or the player hit another NPC (T28c) | `timeout`, `replaced` yes (3 Dec) |
 
-`ALLY_DIED` posting on death (to living NPCs of the same faction, filtered by `R_alarm` on arrival) is **pending** (open question 7 in the T24 plan): nothing in the repo shows it was adopted, so no `EVENT_POSTED` free text (such as `ally_died`) is documented for it yet.
+Since T30, `BPC_AlarmCues.PostAllyDied` posts ALLY_DIED (free text `ally_died`) to every living NPC of the same faction when an NPC changes to Dead (not for faction `Civilian` or `None`); each receiver filters it by `R_alarm` on arrival. The log has no faction column, so `check_ailog.py` uses role as the faction.
 
 A state clears its event only after its state change, so `EVENT_CLEARED` follows the `STATE_CHANGE` row. Events the states do not handle yet stay active and get one `NOTE` row with detail `unhandled` (`unhandled_in_T19` in logs before T20, for example `DEV_Full_seed0_20261129-152048.csv`). Since T27, ENEMY_SEEN, ENEMY_IN_MELEE, HIT, STAGGERED, ATTACKED and DIED are all handled.
 
@@ -285,6 +292,27 @@ Limits are read from the NPC's `PARAMS` row (`BurstPattern`, `EngageMax`, `Engag
 | `QUEUE_POS` without `pos` at or above 0, or for an NPC after its `DEATH` | error |
 | Queue: grants to a queued NPC that was not number 1 at that moment | INFO only |
 | Circling summary: WaitCircle exits, total settles and shuffles, `prefr` range per NPC | INFO only |
+
+### 3.8 Alarm, shout, ally-death and look-around checks in `check_ailog.py` (T30, 5 Dec 2026)
+
+Only files with at least one `ALARM_RAISED` or `SHOUT` row are checked, so older logs still pass. `R_alarm`, `T_lose` and `T_search` are read from the NPC's `PARAMS` row. No evaluation threshold is set here (T40).
+
+| Rule | Result if broken |
+|---|---|
+| `ALARM_RAISED` `why=enemy_seen` without a `STATE_CHANGE` > Chase `enemy_seen` or `enemy_resighted` by the same NPC at the same time_s | error |
+| A second `ALARM_RAISED` (not `why=test`) for a group less than its `dedupe` (older logs: `cooldown`) after the last valid raise; a key C raise (`why=test`) resets the reference | error |
+| `ALARM_RAISED` or `SHOUT` by an NPC after its `DEATH` | error |
+| `STATE_CHANGE` > Chase `enemy_seen` without a `SHOUT` `cue=spot` by the same NPC at the same time_s (never-cut cue) | error |
+| `SHOUT` `marker=!!` without an `ALARM_RAISED` by the same NPC at the same time_s | error |
+| `EVENT_POSTED` ALARM with `tag=Alarm` from a source that has no earlier `ALARM_RAISED` | error |
+| > Alert on ALARM or ALLY_DIED from Chase, WaitCircle or Attack, or at a `dist` above `R_alarm` | error |
+| An accepted ALARM or ALLY_DIED within `R_alarm` for an NPC in Chase, WaitCircle or Attack without `EVENT_CLEARED` `engaged` | error |
+| `DEATH` of an NPC without `EVENT_POSTED` ALLY_DIED at the same time_s for each living NPC of the same role; ALLY_DIED posted to another role | error |
+| Alert > Search with a reason other than `spot_reached` | error |
+| Search > home state earlier than `T_search` or later than `T_search` + 2 s after entering Search (timing checks, both searches) | error |
+| Chase > Search after an `ally_spotted` chase: `T_lose` is timed from entering Chase (the NPC never saw the target) | error if earlier |
+| Summaries: number of `ALARM_RAISED` and `SHOUT` (and how many with `sound=no`); look-around count, length range and how each ended; re-sightings from Search with a spot shout; time from `ALARM_RAISED` to each heard ALARM | INFO only |
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
