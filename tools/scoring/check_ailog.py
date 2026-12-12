@@ -22,7 +22,9 @@ from that NPC's PARAMS row (key=value pairs in detail), never typed here:
   PERCEPTION SIGHT_LOST, with no SIGHT_GAINED between them. Exception (T27
   step 15c): an NPC that entered Chase with reason attacked;... and has not
   seen anyone since starts its T_lose timer on entering Chase, so for it the
-  time is measured from that STATE_CHANGE (or the later SIGHT_LOST);
+  time is measured from that STATE_CHANGE (or the later SIGHT_LOST). A Chase >
+  Search with reason stuck_fallback (T34 stuck watchdog) is not a lost target and
+  is not checked here (see the stuck checks);
 - each Search > Patrol or Search > HoldPost STATE_CHANGE with reason
   search_timeout comes at least T_search after the NPC entered Search, and
   (T30 look-around) at most T_search + SEARCH_JITTER (2 s) after it.
@@ -164,6 +166,31 @@ Only files with at least one RECOVERY_START are checked, so older logs still pas
   recovery (again=no), and the END is at least StaggerTime after the last one;
 - during a recovery the NPC holds no token and deals no damage.
 Report only (INFO): recoveries by action, and recovery times; no limit is set (T40).
+
+Stuck-watchdog checks (T34, navigation robustness). T_stuck is read from the NPC's
+PARAMS row. Only files with at least one STUCK or STUCK_END row are checked, so
+older logs still pass:
+- STUCK only in Patrol, HoldPost, Investigate, Alert, Chase or Search, never after
+  the NPC is Dead, and its state= is the NPC's state;
+- within one incident the stages go 1 > 2 > 3 (stage 3 with after=alt_none comes
+  right after stage 1); rows with action=none (recovery off) are all stage 1;
+- two STUCK rows of an NPC are at least T_stuck apart (STUCK_TOL early), except a
+  row with after= (stage 3 when no detour point was found or the detour failed);
+- a stage 3 row is followed at the same time_s by STUCK_END reason=fallback; with
+  action search or home, or post_here from Alert, also by STATE_CHANGE with reason
+  stuck_fallback, and every such STATE_CHANGE has its stage 3 row;
+- every STUCK_END closes an open incident, its took= is the time since the incident's
+  first STUCK row, and reason=state_change follows a STATE_CHANGE to its to= state at
+  the same time_s. An incident still open at the end of the log is a WARNING.
+- T34b (12 Dec 2026), blocked walk-in: a STUCK row with src=approach_failed is allowed
+  in WaitCircle only, and only after at least 2 STATE_CHANGE Attack > WaitCircle
+  reason=approach_failed in a row for that NPC (a finished attack or a state other
+  than Attack or WaitCircle starts the count again). Its incident opens at stage 2
+  (detour), or at stage 1 action=none with recovery off, or at stage 3 with
+  after=alt_none; stage 3 action=chase is followed by STATE_CHANGE WaitCircle > Chase
+  reason=stuck_fallback. These rows are not held to the T_stuck spacing.
+Report only (INFO): incidents by end reason, STUCK rows by stage and action, and
+incident times.
 """
 import argparse
 import csv
@@ -181,7 +208,8 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "STATE_INIT", "DAMAGE", "DEATH",
            "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
            "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS",
-           "ALARM_RAISED", "SHOUT", "RECOVERY_START", "RECOVERY_END"}
+           "ALARM_RAISED", "SHOUT", "RECOVERY_START", "RECOVERY_END",
+           "STUCK", "STUCK_END"}
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
@@ -410,7 +438,9 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
                     errors.append(f"{where}: {npc} {frm} > {to} is not in DT_AllowedTransitions")
                 current[npc] = to
                 # Timing checks (T20)
-                if frm == "Chase" and to == "Search":
+                if frm == "Chase" and to == "Search" and detail.get("reason") == "stuck_fallback":
+                    attacked_chase.pop(npc, None)  # T34: the stuck watchdog gave up, not a lost target
+                elif frm == "Chase" and to == "Search":
                     counts["lose_checked"] += 1
                     t_lose = param(params, npc, "T_lose")
                     lost = lost_at.get(npc)
@@ -488,6 +518,7 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
     commitment_checks(rows, params, breaking, errors, counts)
     dwell_checks(rows, params, breaking, errors, counts, tol, dwell)
     recovery_checks(rows, params, errors, counts, tol)
+    stuck_checks(rows, params, errors, warnings, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -1336,6 +1367,153 @@ def recovery_checks(rows, params, errors, counts, tol):
         if v:
             counts["notes"].append(f"recovery time {label}: {len(v)} finished, {min(v):.3f} to {max(v):.3f} s, "
                                    f"median {statistics.median(v):.3f} s; no limit set (T40)")
+
+
+STUCK_STATES = {"Patrol", "HoldPost", "Investigate", "Alert", "Chase", "Search"}
+STUCK_TOL = 0.3  # T34: the watchdog ticks every 0.25 s, plus a margin for slow frames
+STUCK_TOOK_TOL = 0.05  # took= is written from the game clock, time_s from the log clock
+STUCK_STATE_ACTIONS = {"search", "home", "chase"}  # stage 3 actions that always change the state (chase: T34b)
+
+
+def stuck_checks(rows, params, errors, warnings, counts, tol):
+    """T34 stuck-watchdog checks, on the rows in file order (line = index + 2).
+    Only files with at least one STUCK or STUCK_END row are checked."""
+    if not any(r["record"] in ("STUCK", "STUCK_END") for r in rows):
+        return
+    state = {}  # npc_id -> last state
+    dead = set()
+    incident = {}  # npc_id -> {"first", "line", "stage"} of its open incident
+    last_stuck = {}  # npc_id -> time_s of its last STUCK row
+    want_end = {}  # npc_id -> (time_s, line) of a stage 3 row waiting for STUCK_END fallback
+    want_change = {}  # npc_id -> (time_s, line) of a stage 3 row waiting for STATE_CHANGE stuck_fallback
+    stage3_at = {}  # npc_id -> time_s of its last stage 3 row
+    last_change = {}  # npc_id -> (time_s, to_state) of its last STATE_CHANGE
+    approach_fails = {}  # npc_id -> approach_failed in a row (T34b)
+    ends, stages, took_list = {}, {}, []
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        rec, npc = r["record"], r["npc_id"]
+        detail = parse_detail(r["detail"] or "")
+        for waits, what in ((want_end, "STUCK_END reason=fallback"),
+                            (want_change, "STATE_CHANGE reason=stuck_fallback")):
+            for n in [n for n, (wt, _) in waits.items() if t - wt > tol]:
+                errors.append(f"line {waits[n][1]}: {n} stage 3 without {what} at the same time_s")
+                del waits[n]
+        if rec == "STATE_INIT" and npc:
+            state[npc] = r["to_state"]
+        elif rec == "STATE_CHANGE" and npc:
+            state[npc] = r["to_state"]
+            last_change[npc] = (t, r["to_state"])
+            if r["to_state"] == "Dead":
+                dead.add(npc)
+            reason = detail.get("reason", "")
+            if reason == "approach_failed" and r["to_state"] == "WaitCircle":
+                approach_fails[npc] = approach_fails.get(npc, 0) + 1
+            elif reason.startswith("attack_") or r["to_state"] not in ("Attack", "WaitCircle"):
+                approach_fails[npc] = 0
+            if detail.get("reason") == "stuck_fallback":
+                if npc in want_change:
+                    del want_change[npc]
+                elif abs(t - stage3_at.get(npc, -1e9)) > tol:
+                    errors.append(f"{where}: {npc} STATE_CHANGE reason=stuck_fallback without a stage 3 "
+                                  f"STUCK at the same time_s")
+        elif rec == "STUCK":
+            stage = detail.get("stage", "")
+            action = detail.get("action", "")
+            after = detail.get("after")
+            stages[(stage, action)] = stages.get((stage, action), 0) + 1
+            if npc in dead:
+                errors.append(f"{where}: {npc} STUCK after it died")
+            st = state.get(npc)
+            src = detail.get("src")
+            o = incident.get(npc)
+            approach = src == "approach_failed" or (o is not None and o.get("approach"))
+            if src is not None and src != "approach_failed":
+                errors.append(f"{where}: {npc} STUCK src={src} (expected approach_failed)")
+            if approach:
+                if st != "WaitCircle":
+                    errors.append(f"{where}: {npc} STUCK src=approach_failed in state {st} (expected WaitCircle)")
+                if o is None and approach_fails.get(npc, 0) < 2:
+                    errors.append(f"{where}: {npc} STUCK src=approach_failed after "
+                                  f"{approach_fails.get(npc, 0)} approach_failed in a row (expected at least 2)")
+                if o is None:
+                    approach_fails[npc] = 0
+            elif st not in STUCK_STATES:
+                errors.append(f"{where}: {npc} STUCK in state {st}")
+            if detail.get("state") != st:
+                errors.append(f"{where}: {npc} STUCK state={detail.get('state')}, but its state is {st}")
+            t_stuck = param(params, npc, "T_stuck")
+            if t_stuck is not None and npc in last_stuck and after is None and not approach \
+                    and t - last_stuck[npc] < t_stuck - STUCK_TOL:
+                errors.append(f"{where}: {npc} STUCK {t - last_stuck[npc]:.3f} s after its previous STUCK, "
+                              f"less than T_stuck {t_stuck}")
+            last_stuck[npc] = t
+            if action == "none":
+                if stage != "1":
+                    errors.append(f"{where}: {npc} STUCK action=none with stage={stage} (expected 1)")
+            else:
+                prev = o["stage"] if o else "0"
+                expected = {"1": ("0",), "2": ("1",), "3": ("1",) if after == "alt_none" else ("2",)}
+                if approach:  # T34b: the walk-in watch starts at the detour
+                    expected = {"2": ("0",), "3": ("0",) if after == "alt_none" else ("2",)}
+                if stage not in expected:
+                    errors.append(f"{where}: {npc} STUCK stage={stage!r} is not 1, 2 or 3")
+                elif prev not in expected[stage]:
+                    errors.append(f"{where}: {npc} STUCK stage {stage} after stage {prev} of the same incident"
+                                  + (f" (after={after})" if after else ""))
+            if o is None:
+                o = incident[npc] = {"first": t, "line": i, "stage": "0", "approach": src == "approach_failed"}
+            o["stage"] = stage
+            if stage == "3":
+                stage3_at[npc] = t
+                want_end[npc] = (t, i)
+                if action in STUCK_STATE_ACTIONS or (action == "post_here" and st == "Alert"):
+                    want_change[npc] = (t, i)
+        elif rec == "STUCK_END":
+            reason = detail.get("reason", "")
+            ends[reason] = ends.get(reason, 0) + 1
+            o = incident.pop(npc, None)
+            if o is None:
+                errors.append(f"{where}: {npc} STUCK_END reason={reason} without an open incident")
+            else:
+                took = num(detail, "took")
+                if took is None or abs(took - (t - o["first"])) > STUCK_TOOK_TOL:
+                    errors.append(f"{where}: {npc} took={detail.get('took')}, but the incident started "
+                                  f"{t - o['first']:.3f} s earlier (line {o['line']})")
+                took_list.append(t - o["first"])
+            if reason == "fallback":
+                if npc in want_end:
+                    del want_end[npc]
+                else:
+                    errors.append(f"{where}: {npc} STUCK_END reason=fallback without a stage 3 STUCK "
+                                  f"at the same time_s")
+            elif npc in want_end:
+                errors.append(f"line {want_end[npc][1]}: {npc} stage 3 ended with reason={reason}, not fallback")
+                del want_end[npc]
+            if reason == "state_change":
+                lc = last_change.get(npc)
+                if lc is None or t - lc[0] > tol or lc[1] != detail.get("to"):
+                    errors.append(f"{where}: {npc} STUCK_END state_change to={detail.get('to')} without a "
+                                  f"STATE_CHANGE to it at the same time_s")
+    for waits, what in ((want_end, "STUCK_END reason=fallback"),
+                        (want_change, "STATE_CHANGE reason=stuck_fallback")):
+        for n, (_, line) in waits.items():
+            errors.append(f"line {line}: {n} stage 3 without {what} at the same time_s")
+    for n, o in incident.items():
+        warnings.append(f"line {o['line']}: {n} stuck incident still open at the end of the log")
+    counts["notes"].append("stuck: incidents by end reason: "
+                           + (", ".join(f"{k} {v}" for k, v in sorted(ends.items())) or "none")
+                           + f"; {len(incident)} open at the end of the log")
+    counts["notes"].append("stuck: STUCK rows by stage/action: "
+                           + (", ".join(f"{s}/{a} {v}" for (s, a), v in sorted(stages.items())) or "none"))
+    if took_list:
+        counts["notes"].append(f"stuck incident time: {len(took_list)} closed, {min(took_list):.3f} to "
+                               f"{max(took_list):.3f} s, median {statistics.median(took_list):.3f} s; "
+                               f"no limit set (T40)")
 
 
 def main():

@@ -5,6 +5,9 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-12: T34b blocked walk-in: `STUCK` in Wait/circle with keys `src=approach_failed` and `fails` (3.1), stage 3 action `chase`, NOTE `engage_unblocked` (3.2); stuck checks for these rows (3.12). No new record or `PARAMS` key.
+- 2026-12-12: T34 fix: NOTE `stuck_goal_kept` (3.2); a STUCK incident can now span a change of destination, so `dist` may refer to the new destination. No new record, key or `PARAMS` key; checks unchanged.
+- 2026-12-09: stuck navigation watchdog (T34): records `STUCK` and `STUCK_END` (section 3); keys `stage`, `action`, `dist`, `moved`, `for`, `alt`, `after`, `stages`, `to` and `took`, `state` on `STUCK_END` (3.1); reason `stuck_fallback` and NOTE `detour_reached` (3.2); stuck checks (3.12); SC2 row updated (section 4). New `PARAMS` keys `StuckMinProgress`, `StuckMinMove`, `StuckArriveTol`, `StuckAltRadius`.
 - 2026-12-08: recovery protocol (T33): records `RECOVERY_START` and `RECOVERY_END` (section 3); keys `action`, `move`, `token`, `again`, `took`, `state` (3.1); `attack_interrupted` now comes from a stagger hit (3.2); two 3.7 rules apply only to logs without `RECOVERY_START`; recovery checks (3.11); SC4 row updated (section 4). No new `PARAMS` key.
 - 2026-12-08: minimum dwell time (T32): `EVENT_QUEUED` `rule=dwell`, `EVENT_POSTED` free text `test_R1` to `test_R4` (3.1); dwell checks (3.10); SC1 and SC3 rows updated (section 4). No new record and no new `PARAMS` key.
 - 2026-12-08: commitment windows (T31): `EVENT_QUEUED` `rule=commitment` and `behind=None`, `EVENT_POSTED` free text `test_M` (3.1); commitment checks (3.9); SC4 row updated (section 4). No new record and no new `PARAMS` key. ALLY_DIED is no longer sent to an NPC without a controller (the test dummy), which never wrote a row.
@@ -85,6 +88,8 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `QUEUE_POS` | `BP_AIC_Base.UpdateQueue` (attack queue), from `MeleeCheck` while in WaitCircle, only when the NPC's place changes | npc_id, role = the NPC, target_id = the target, detail: `pos=<n>;ready_slot=0\|1`; `pos` counts from 1 (1 = next to attack), `pos=0` = not in the queue (no request yet, or in `AttackCooldown`); `ready_slot=1` for places up to `ReadyCount` |
 | `RECOVERY_START` | `BP_AIC_Base.RunRecovery` (T33), after an accepted HIT or STAGGERED that staggers the NPC, and on death | npc_id, role = the NPC, event = HIT, STAGGERED or DIED, target_id = who dealt the hit, detail: `action=<state>;move=yes\|no;hits=n;token=yes\|no;again=yes\|no`. Written after the token release and the state change it causes, at the same time_s |
 | `RECOVERY_END` | `BP_AIC_Base.OnStaggerEnd` (T33), when `StaggerTime` is over, just before the event is cleared and the queue is evaluated. Not written on death | npc_id, role = the NPC, detail: `took=<s>;state=<state>` |
+| `STUCK` | `BPC_StuckWatchdog` (T34), when the NPC made no progress towards its destination for `T_stuck` (checked every 0.25 s), and at stage 3 after a failed detour or when no detour point was found | npc_id, role = the NPC, target_id = the chase target (Chase only), detail: `stage=1\|2\|3;action=<a>;state=<state>;dist=<cm>;moved=<cm>;for=<s>`, plus `;alt=<cm>` on stage 2 and `;after=alt_none\|detour_failed` on a stage 3 that did not wait `T_stuck`. Actions: stage 1 `repath` (or `none` when `UseStuckRecovery` is off, then every row is stage 1), stage 2 `detour`, stage 3 `search` (Chase), `home` (Search, Investigate), `post_here` (Alert, Hold post), `skip_point` (Patrol). T34b: after the second `approach_failed` in a row the watchdog also writes `STUCK` in WaitCircle with `;src=approach_failed;fails=2` (on every row of that incident): stage 2 `detour` (point around the target), stage 3 `chase` (WaitCircle > Chase), or stage 1 `none` with recovery off. There `moved` and `for` count from the first of the two fails |
+| `STUCK_END` | `BPC_StuckWatchdog` (T34), when an open stuck incident closes. Not written if no `STUCK` row opened one | npc_id, role = the NPC, detail: `reason=<r>;stages=<highest stage>;took=<s>;state=<state at the last STUCK>`, plus `;to=<state>` with `state_change`. Reasons: `reached` (the destination was reached), `new_goal` (the destination moved more than 1 m), `alt_reached` (the detour point was reached and taken as the destination), `fallback` (stage 3, same time_s as its `STUCK`), `state_change` (any state change, also death), `dead` (on death, before the state change) |
 
 The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
 
@@ -134,6 +139,9 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 | `why`, `ratio`, `K`, `enemies`, `allies`, `health`, `H_low` | `NOTE` `fallback_due` (T29) | Fall-back condition: `why=outnumbered` (enemy-to-ally ratio within `EngageRadius` above `K`; the NPC itself counts as an ally) or `why=low_health` (health fraction below `H_low`). Logged only; the Fall back state comes in T51 |
 | `action`, `move`, `hits`, `token`, `again` | `RECOVERY_START` (T33) | What was interrupted: the NPC's state, whether it was moving on a path, the swings started in this attack (0 = still walking in), whether it held a token, and whether it was already recovering (`again=yes` restarts `StaggerTime`) |
 | `took`, `state` | `RECOVERY_END` (T33) | Recovery time in s since the first `RECOVERY_START` of this recovery (`again=no`), and the NPC's state at the end |
+| `stage`, `action`, `dist`, `moved`, `for`, `alt`, `after` | `STUCK` (T34) | Stage 1 to 3 and what was done (section 3); distance to the destination in cm; distance moved since the check window started; seconds since the window started; distance of the detour point from the destination; why stage 3 came early |
+| `src`, `fails` | `STUCK` (T34b) | `approach_failed`: the incident came from blocked walk-ins, not from a move; how many fails in a row opened it |
+| `reason`, `stages`, `took`, `state`, `to` | `STUCK_END` (T34) | Why the incident closed (section 3); the highest stage reached; seconds since its first `STUCK` row; the state at its last `STUCK`; the new state with `state_change` |
 
 Free text without `=` may follow the keys on `EVENT_POSTED` to say where the event came from: `sight` (perception), `from_damage` (ATTACKED posted on a non-lethal hit, T27), `health_zero` (DIED posted on death, T27), `test`, `test far`, `test near`, `test later`, `test far again` (test keys in `Lvl_Core_Test`). Since T30: `heard;tag=Alarm` (ALARM from hearing the group alarm, location = the raiser), `heard;tag=Alarm;goal=target` (location = the raiser's target), `self;why=test` (ALARM posted to D02 itself by key C), `ally_spotted;by=<id>` (ENEMY_SEEN for the raiser's target, posted to an NPC that heard the alarm while in Search; the NPC did not see the target itself), `ally_died` (ALLY_DIED posted on a death, source = the dead NPC). Since T31: `test_M` (ALARM and ENEMY_SEEN posted by key M in `Lvl_Core_Test` to every NPC that is in Attack, source = the player). Since T32: `test_R1` to `test_R4` (NOISE, NOISE, ALARM, ALARM posted by key R to D02, source = the player). Scripts should not rely on this text, except `check_ailog.py`, which reads `ally_spotted` (section 3.8).
 
@@ -200,6 +208,10 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `hit`, `engaged_extra` | `TOKEN_RENEWED` | Lease renewed at the start of a swing, or for the engaged NPC's extra burst (T28b, T28c) | yes (3 Dec) |
 | `player_hit` | `ENGAGED` | A player hit made the NPC the engaged one (T28c) | yes (3 Dec) |
 | `timeout`, `max`, `dead`, `left_range`, `replaced` | `ENGAGE_END` | Engagement ended: `EngageTime` passed, `EngageMax` reached, the NPC died, it is beyond `EngageRadius`, or the player hit another NPC (T28c) | `timeout`, `replaced` yes (3 Dec) |
+| `stuck_fallback` | `STATE_CHANGE` | Stuck watchdog stage 3 (T34): Chase > Search at the last known location, Search or Investigate > home state, Alert > Hold post with the post at the current spot, WaitCircle > Chase after a blocked walk-in (T34b). Same time_s as `STUCK stage=3` | yes (9 Dec, Chase > Search; 12 Dec, WaitCircle > Chase) |
+| `engage_unblocked` | `NOTE` | Stuck watchdog (T34b): after a blocked walk-in the NPC is now at least `StuckMinProgress` closer to the target than at the takeover, so it may ask for a token again | yes (12 Dec) |
+| `stuck_goal_kept` | `NOTE` | Stuck watchdog (T34 fix, 12 Dec): the destination changed less than `T_stuck` after the watchdog's own stage 1 or 2 (for example Patrol picking its next point after the repath); the incident stays open and the next `STUCK` goes on to the next stage | yes (12 Dec) |
+| `detour_reached` | `NOTE` | Stuck watchdog (T34): the detour point was reached but the state does not take it as its destination (Chase, Hold post); the watch starts again | not yet |
 
 Since T30, `BPC_AlarmCues.PostAllyDied` posts ALLY_DIED (free text `ally_died`) to every living NPC of the same faction when an NPC changes to Dead (not for faction `Civilian` or `None`); each receiver filters it by `R_alarm` on arrival. The log has no faction column, so `check_ailog.py` uses role as the faction.
 
@@ -367,6 +379,21 @@ Only files with at least one `RECOVERY_START` are checked, so older logs still p
 
 A stagger right after an attack starts can make a WaitCircle > Attack > WaitCircle change shorter than `T_dwell`, which 3.10 prints as a state reversal. Whether such an interruption counts as an oscillation is for T40.
 
+### 3.12 Stuck-watchdog checks in `check_ailog.py` (T34, 9 Dec 2026)
+
+Only files with at least one `STUCK` or `STUCK_END` row are checked, so older logs still pass. `T_stuck` is read from the NPC's `PARAMS` row. No evaluation threshold is set here (T40). A Chase > Search with reason `stuck_fallback` is not a lost target, so the T20 `T_lose` check skips it.
+
+| Check | Result |
+| --- | --- |
+| `STUCK` in a state other than Patrol, Hold post, Investigate, Alert, Chase or Search, after the NPC is Dead, or with `state=` not the NPC's state | error |
+| Stages of one incident not in the order 1 > 2 > 3 (stage 3 with `after=alt_none` right after stage 1); `action=none` with a stage other than 1 | error |
+| Two `STUCK` rows of an NPC less than `T_stuck` apart (0.3 s tolerance), except a row with `after=` | error |
+| Stage 3 without `STUCK_END reason=fallback` at the same time_s; with `action=search` or `home`, or `post_here` from Alert, also without `STATE_CHANGE` `stuck_fallback`; a `stuck_fallback` change without its stage 3 row | error |
+| `STUCK_END` without an open incident; `took` is not the time since the incident's first `STUCK` (0.05 s tolerance); `state_change` without a `STATE_CHANGE` to its `to=` state at the same time_s | error |
+| T34b: `STUCK` with `src=approach_failed` in a state other than WaitCircle, or opening an incident after fewer than 2 `STATE_CHANGE` Attack > WaitCircle `approach_failed` in a row (reset by `attack_done`/`attack_interrupted` or a state other than Attack and WaitCircle); its incident opens at stage 2 (or stage 1 `none`, or stage 3 `after=alt_none`); stage 3 `chase` without `STATE_CHANGE` `stuck_fallback`; `src` with a value other than `approach_failed`. These rows are not held to the `T_stuck` spacing | error |
+| An incident still open at the end of the log | warning |
+| Incidents by end reason, `STUCK` rows by stage and action, incident times | INFO only |
+
 ## 4. What the scoring needs from the log (for T40)
 
 Not results; only which rows each scenario's success condition will read.
@@ -374,7 +401,7 @@ Not results; only which rows each scenario's success condition will read.
 | Scenario | Rows it relies on |
 |---|---|
 | SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s`; since T32 state reversals within `T_dwell` (3.10) |
-| SC2 Navigation disruption | `STATE_CHANGE`, plus watchdog and stuck records from T34 |
+| SC2 Navigation disruption | `STATE_CHANGE`, plus the stuck records from T34: `STUCK` (stage and action of each recovery step) and `STUCK_END` (how and when the incident ended, `took`); `STATE_CHANGE` `stuck_fallback` (3.12). Watchdog records for invalid targets come in T35 |
 | SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame; since T32 `EVENT_QUEUED` `rule=dwell` and state reversals within `T_dwell` (3.10) |
 | SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27). Since T31 (3 Dec 2026) a hit no longer interrupts an attacking NPC (`EVENT_CLEARED` `committed`); interruptions of attacks now come from death, a dead target or the lease watchdog. Since T33 (8 Dec 2026) a stagger hit interrupts an attack (the signed proposal's "death or stagger"): `RECOVERY_START` and `RECOVERY_END` give the interrupted action and the recovery time (`took`) (3.11). Since 8 Dec 2026 (T31) events that arrive during an attack are `EVENT_QUEUED` `rule=commitment`, followed by `EVENT_ACCEPTED` or `EVENT_EXPIRED` (3.9) |
 | SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED`; since 3 Dec 2026 also `TOKEN_RENEWED` (hold length), `prio` and `ENGAGED`/`ENGAGE_END` (engaged NPC first), `QUEUE_POS` (queue order) and `hits`/`burst` (attacks per token) |
