@@ -5,6 +5,8 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-12: T36 fix: with recovery off (`recov=off`) the end of a hit reaction no longer writes `RECOVERY_END` (the T36 build wrote it with `took=` = game time); `RECOVERY_START`/`RECOVERY_END` with `recov=off` is now an error (3.13). Logs `DEV_*_20261212-202929`, `-202954` and `-203020` were written before this fix.
+- 2026-12-12: version switch (T36): `version` is now the enum `E_AIVersion` (Baseline, Naive, Full), fixed for the whole run; `RUN_START` and `PARAMS` carry the version flags (keys `arb`, `commit`, `dwell`, `recov`, `stuck`, `leases`, `engprio`, `tgtwd`, `scripted`), `PARAMS` also `version`; `tokens_ready` has `engprio`; `EVENT_PREEMPTED rule=latest` (3.1); NOTE `recovery_off`, `baseline_stub`, `version_error` (3.2); version checks and layer gating (3.13). No new record.
 - 2026-12-12: T34b blocked walk-in: `STUCK` in Wait/circle with keys `src=approach_failed` and `fails` (3.1), stage 3 action `chase`, NOTE `engage_unblocked` (3.2); stuck checks for these rows (3.12). No new record or `PARAMS` key.
 - 2026-12-12: T34 fix: NOTE `stuck_goal_kept` (3.2); a STUCK incident can now span a change of destination, so `dist` may refer to the new destination. No new record, key or `PARAMS` key; checks unchanged.
 - 2026-12-09: stuck navigation watchdog (T34): records `STUCK` and `STUCK_END` (section 3); keys `stage`, `action`, `dist`, `moved`, `for`, `alt`, `after`, `stages`, `to` and `took`, `state` on `STUCK_END` (3.1); reason `stuck_fallback` and NOTE `detour_reached` (3.2); stuck checks (3.12); SC2 row updated (section 4). New `PARAMS` keys `StuckMinProgress`, `StuckMinMove`, `StuckArriveTol`, `StuckAltRadius`.
@@ -40,7 +42,7 @@ Scripts read columns **by header name**, never by position, so a column can be a
 | `seq` | int | Row number within the run, from 0, no gaps. Orders rows written in the same frame |
 | `run_id` | text | Same on every row of a file (see section 1) |
 | `scenario` | text | `SC1` to `SC5` for the five evaluation scenarios, `STRESS` for the scaling map, `DEV` for development play |
-| `version` | text | `Baseline`, `Naive` or `Full` (T36 makes this an enum; logged by name) |
+| `version` | text | `Baseline`, `Naive` or `Full`: `AIVersion` (`E_AIVersion`) on the game instance, logged by name. Since T36 it is kept for the whole run (`RunVersion`, set at `RUN_START`), so a switch with key P shows only in the next file |
 | `seed` | int | Seed of the run; `0` in DEV |
 | `record` | text | What kind of row this is: an `E_LogRecord` name (section 3) |
 | `npc_id` | text | `GetNPCId` of the NPC (for example `D01`); empty for run rows |
@@ -60,9 +62,9 @@ All enum values are written by their display name, never by number. Rows in `DT_
 
 | Record | Written by | Columns filled |
 |---|---|---|
-| `RUN_START` | Logger, first row of every file | detail: `map=...;schema=1` |
+| `RUN_START` | Logger, first row of every file | detail: `map=...;schema=1`; since T36 followed by the version flags `arb=on\|off;commit=..;dwell=..;recov=..;stuck=..;leases=..;engprio=..;tgtwd=..;scripted=..` from the `DT_AIVersions` row (3.13) |
 | `RUN_END` | Logger, last row | detail: `reason=...` (`End Play in Editor` when PIE stops; `LEVEL_END` not seen yet; T37 adds `SUCCESS`, `FAIL`, `TIMEOUT`) |
-| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...` |
+| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...`; since T36 followed by `version=<name>` and the same flags as `RUN_START` |
 | `PERCEPTION` | Perception handler (T16, wired in T21) | npc_id, role, target_id, detail: `SIGHT_GAINED`, `SIGHT_LOST` or `HEARD;tag=...` |
 | `NOTE` | Test keys, `BPC_AttackTokens` Begin Play (T28) and `CheckFallBackCondition` (T29: `fallback_due;...`, at most once per WaitCircle stay) | npc_id, target_id (fall-back condition), detail |
 | `EVENT_POSTED` | Arbiter `PostEvent` (T18) | event, priority, target_id (source), detail: `id=...;dist=...;<free text>` |
@@ -105,6 +107,7 @@ Taken from the DEV logs of 26 Nov 2026 (`Saved/AILogs/DEV_Full_seed0_20261126-17
 |---|---|---|
 | `id` | all `EVENT_*` except a reset | Number of the event in this NPC's arbiter, given when it is posted. Links the POSTED row to its later ACCEPTED, QUEUED, PREEMPTED, EXPIRED or CLEARED row |
 | `dist` | `EVENT_POSTED` | Distance in cm from the NPC to the source location. `0.0` when the event has no source (for example ALARM, PERIODIC from the test keys) |
+| `rule=latest` | `EVENT_PREEMPTED` | T36, arbiter off (`arb=off`): the new event replaced the active one at once, without priority order; `by=` is the new event type. The new event is then `EVENT_ACCEPTED` |
 | `age` | `EVENT_EXPIRED` | Seconds since the event was posted. Staleness is checked every 0.25 s, so `age` can be up to about 0.25 s above `T_stale` |
 | `by` | `EVENT_PREEMPTED` | Event type of the new event that replaced this one |
 | `behind` | `EVENT_QUEUED` | Event type of the active event this one lost to. With `rule=commitment` (T31) it is the active event at that moment, or `None` when there is none (for example after a hit was cleared as `committed`) |
@@ -194,7 +197,10 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `target_dead` | `TOKEN_RELEASED` | The target died: its component releases every token and empties the queue (T28) | yes |
 | `lease` | `TOKEN_EXPIRED` | The holder kept the token longer than `T_lease` (T28) | yes |
 | `holder_dead` | `TOKEN_EXPIRED` | The holder is invalid or dead at the next request; backup for a holder that did not go through `HandleDeath` (T28) | not yet |
-| `tokens_ready;lease=<s>;holders=0;max=n;leases=on\|off` | `NOTE` | `BPC_AttackTokens` Begin Play, one row per actor with the component (T28) | yes |
+| `tokens_ready;lease=<s>;holders=0;max=n;leases=on\|off;engprio=on\|off` | `NOTE` | `BPC_AttackTokens` Begin Play, one row per actor with the component (T28; `engprio` = `UseEngagePriority` since T36) | yes |
+| `recovery_off;cause=<event>` | `NOTE` | T36, recovery off (`recov=off`): an interrupt (HIT, STAGGERED or DIED) that would start a recovery; target_id = the causer. On DIED the NPC still stops moving, its montage and its weapon trace | yes |
+| `baseline_stub;tree=BT_Defender` | `NOTE` | T36, `scripted=on` but `BaselineTree` is not set: the NPC runs the decision tree. Baseline stub until T53 | yes |
+| `version_error;version=<name>` | `NOTE` | T36, `StartRun`: no `DT_AIVersions` row for the chosen version; the run uses every layer on | not yet |
 | `test_Z;leases=on\|off` | `NOTE` | Test key Z in `Lvl_Core_Test`: toggles `UseLeases` on the player's component (T28) | not yet |
 | `target_left_range` | `STATE_CHANGE` | WaitCircle > Chase when the target is out of `AttackRange` (T27). Since T29 the limit is `EngageRadius` and the code is `target_left_range;dist=<cm>;moves=n`; the NPC keeps its place in the token queue. Also logged after the target died (with a small `dist`), until T35 handles invalid targets | yes |
 | `attacked;by=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate, Alert or Search > Chase on ATTACKED (T27) | yes |
@@ -393,6 +399,24 @@ Only files with at least one `STUCK` or `STUCK_END` row are checked, so older lo
 | T34b: `STUCK` with `src=approach_failed` in a state other than WaitCircle, or opening an incident after fewer than 2 `STATE_CHANGE` Attack > WaitCircle `approach_failed` in a row (reset by `attack_done`/`attack_interrupted` or a state other than Attack and WaitCircle); its incident opens at stage 2 (or stage 1 `none`, or stage 3 `after=alt_none`); stage 3 `chase` without `STATE_CHANGE` `stuck_fallback`; `src` with a value other than `approach_failed`. These rows are not held to the `T_stuck` spacing | error |
 | An incident still open at the end of the log | warning |
 | Incidents by end reason, `STUCK` rows by stage and action, incident times | INFO only |
+
+### 3.13 Version checks and layer gating in `check_ailog.py` (T36, 12 Dec 2026)
+
+The flags of a run are read from its `RUN_START` row and compared, by flag name, with the row of `DT_AIVersions.csv` (from `--tables`). A log without flags (from before T36) gets one warning and is judged as before, with every layer on.
+
+| Check | Result |
+| --- | --- |
+| More than one `version` in the file; a version other than Baseline, Naive or Full; the file name's version differs from the column | error |
+| A flag missing from `RUN_START` or not `on`/`off`; flags that differ from the `DT_AIVersions` row; no row for the version | error |
+| `PARAMS` without `version=` of the run, or with flags that differ from `RUN_START` | error |
+| `tokens_ready` `leases`/`engprio`, or a `TOKEN_*` `leases`, that differs from the run's flag (leases not compared after a `NOTE test_Z`) | error |
+| `NOTE version_error` | error |
+| `NOTE baseline_stub` with `scripted=off`; `NOTE recovery_off` with `recov=on`; `EVENT_PREEMPTED rule=latest` with `arb=on`; `RECOVERY_START` or `RECOVERY_END` with `recov=off` | error |
+| `NOTE baseline_stub` in the file | warning: Baseline stub, not for evaluation (T53) |
+| No flags in `RUN_START` | warning |
+| The run's version and flags | INFO |
+
+Layer gating: the rules of a layer whose flag is off are still run, but what they find is an INFO line `<version>: (layer off: ...) ...` instead of an error or warning. Gated: commitment (3.9, and the committed-attack rules of 3.7) with `commit`, dwell (3.10) with `dwell`, recovery (3.11) with `recov`, and the engaged rule of 3.8 (an arbiter rule) with `arb`. Format rules stay errors in every version. The token rules (3.5) and stuck rules (3.12) already follow the `leases=` and `action=none` written in the rows, so they stay errors.
 
 ## 4. What the scoring needs from the log (for T40)
 

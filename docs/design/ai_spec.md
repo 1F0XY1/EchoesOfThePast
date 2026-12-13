@@ -6,6 +6,7 @@
 
 Change log (newest first; one dated line per change):
 
+- 2026-12-12: version switch (T36): three versions, Baseline, Naive and Full, chosen by `AIVersion` on the game instance and switched by the flags of `DT_AIVersions`; section 3 "Versions (T36)". Baseline is a stub until T53. No parameter changed.
 - 2026-12-12: T34b (Bekhan's choice of 12 Dec): the stuck watchdog also takes over a walk-in that is blocked twice in a row (Attack/Wait-circle), see "Blocked walk-in" under "Implemented in T34". No parameter changed.
 - 2026-12-12: T34 fix (Bekhan's choice of 12 Dec): a stuck incident stays open when the destination changes less than `T_stuck` after the watchdog's own stage 1 or 2, so a blocked patrol now reaches the detour and stage 3. No parameter changed.
 
@@ -115,7 +116,7 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - **Leases:** each token has a lease of `T_lease`. Leases are checked when anyone asks for a token on that target; a lease older than `T_lease`, or a holder that is invalid or dead, is taken back (`TOKEN_EXPIRED`).
   - **Queue timeout:** a waiting NPC that has not asked again for `T_lease` seconds loses its place silently (reuses `T_lease`, no new parameter).
   - **Release:** on the end of a swing and on an interrupted swing (`OnAttackDone`, before Attack > WaitCircle), on the holder's death (`HandleDeath`), and for all holders when the target dies (the queue is emptied too). An NPC that dies also leaves the queue. (In T28 an NPC that left WaitCircle for Chase also left the queue; replaced in T29, see below.)
-  - **`UseLeases` switch** on the component (default on). Off: no lease expiry, no dead-holder pruning and no release on the holder's death (release at the end of a swing still works). For the naive version (T36), which decides finally.
+  - **`UseLeases` switch** on the component (default on). Off: no lease expiry, no dead-holder pruning and no release on the holder's death (release at the end of a swing still works). The naive version (T36) turns it off (decided, see "Versions (T36)").
   - **Waiting until T29:** NPCs without a token stand in WaitCircle facing the target at melee distance and ask again every 0.1 s (the T27 melee check); only the first refusal is logged. No `TokenRetry` parameter. Circling and keeping a distance are T29. (Replaced in T29.)
   - A token that expires while its holder is still swinging only gives a check-script warning in T28; stopping the swing belongs to T33/T34. (Since T28b every swing renews the lease, so a lease now runs out only `T_lease` after the last swing.)
 - **Implemented in T29 (wait/circle):**
@@ -132,7 +133,7 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - **Irregular ring and 10 m fight stage (T29b):** `EngageRadius` is 1000 cm, so Chase becomes Wait/circle or Attack at 10 m. Each NPC gets its own preferred radius inside `CircleRadiusMin`..`CircleRadiusMax` from `CircleRadiusPattern` (by NPC id) plus a fixed offset of up to `CircleRadiusJitter` that changes each stay, its own spacing (`CircleSpacing` plus `CircleSpacingExtra` by id) and a preferred side relative to where the target faces (`CircleBearingPattern`), used only when it is within 90 degrees of where the NPC stands. No random numbers. Leaving WaitCircle logs `prefr` and `bear`.
   - **Attack bursts (T28a):** one token now covers a burst of 1 to 3 swings. The length comes from `BurstPattern` (values separated by `|`), indexed by the NPC id number plus the attacks it has made. Between swings the NPC waits `BurstGap`; if the target is between `AttackRange` and `AttackRange` + `BurstReach` it first steps towards it for up to 0.6 s. A burst ends when it is done, the target is out of reach or dead, the NPC lost its token, or it was interrupted. The whole burst runs inside `BTT_MeleeAttack`; the release reason carries `hits`, `burst`, `end` and `extra`.
   - **Lease renewal (T28b):** every swing renews the holder's lease (`TOKEN_RENEWED`), so `T_lease` means "time since the last swing", not the whole hold. A stuck or dead holder still loses the token after `T_lease`. `held` on `TOKEN_RELEASED` counts from the last grant or renewal.
-  - **Engaged defender (T28c):** a hit by the player marks that NPC as engaged for `EngageTime`, refreshed by each hit up to `EngageMax` from the first hit. One engaged NPC per target (the latest hit). The engaged NPC goes to the front of the queue (`prio=engaged`); nobody's token is taken away. If its burst ends normally while engaged it may do `EngageExtraBursts` more bursts in the same Attack (`TOKEN_RENEWED reason=engaged_extra`). Engagement ends on time-out, `EngageMax`, death, distance above `EngageRadius` or a hit on another NPC (`ENGAGE_END`). `UseEngagePriority` on `BPC_AttackTokens` (default on) switches it off for T36.
+  - **Engaged defender (T28c):** a hit by the player marks that NPC as engaged for `EngageTime`, refreshed by each hit up to `EngageMax` from the first hit. One engaged NPC per target (the latest hit). The engaged NPC goes to the front of the queue (`prio=engaged`); nobody's token is taken away. If its burst ends normally while engaged it may do `EngageExtraBursts` more bursts in the same Attack (`TOKEN_RENEWED reason=engaged_extra`). Engagement ends on time-out, `EngageMax`, death, distance above `EngageRadius` or a hit on another NPC (`ENGAGE_END`). `UseEngagePriority` on `BPC_AttackTokens` (default on) is off in the Naive and Baseline versions (T36, see "Versions (T36)").
   - **Committed attacks (T31, done early):** from the token grant to the end of the burst (walk-in included) the attack is a commitment window. A hit on an NPC in Attack still does damage but only posts `HIT`, which is cleared at once (`EVENT_CLEARED reason=committed`): no stagger, no hit-react montage, no release. Death, a dead target and the lease watchdog still end the burst. NPCs that are not attacking still stagger. A flinch animation that does not stop the swing is left for later (needs an upper-body slot). Whether this matches FR6 and scenario 4 of the signed proposal is to be checked by Bekhan.
   - **Attack queue (with the queue changes of 3 Dec 2026):** the waiting order is the engaged NPC first, then first-come; dead or gone NPCs and NPCs still in their `AttackCooldown` are skipped, so place 1 is the next to attack. Places 1 to `ReadyCount` move in to about `CircleRadiusMin` (plus a fixed 0 to 60 cm by id) before their turn, each starting after `ReadyDelay` times its place plus a fixed per-NPC offset, at `CircleSpeed` times its `ReadySpeedPattern` value, so they do not move together. A place change is logged as `QUEUE_POS`. For testing, the place number is drawn above each waiting NPC (`ShowQueueNumbers` on `BP_AIC_Base`); the old token debug text is off.
 - **Implemented in T31 (commitment windows, 8 Dec 2026):**
@@ -184,6 +185,28 @@ Defender and ally roles. `T_`, `R_`, `K` and `H_` are named parameters, tuned in
   - Attack-token leases expire after `T_lease` or on the holder's death.
   - Target validity is checked on every re-evaluation.
 - **Replanning triggers:** a higher-priority event, an invalid target, a navigation failure, an objective change from game flow, a token being granted or revoked, and a low-frequency periodic re-evaluation.
+
+### Versions (T36)
+
+Three versions of the same AI are compared in the evaluation (FR6). The version is `AIVersion` (`E_AIVersion`: Baseline, Naive, Full) on `BP_EchoesGameInstance`, default Full. Each version is one row of `DT_AIVersions` (`docs/design/Tables/DT_AIVersions.csv`, struct `S_VersionFlags`), looked up by name with `BFL_AI.GetVersionFlags`. A missing row prints a red "VERSION ERROR" and logs `NOTE version_error`; the AI then runs with every layer on.
+
+| Flag | Switches | Baseline | Naive | Full |
+|---|---|---|---|---|
+| `UseArbiter` | arbitration: priority order, queueing and expiry. Off: the latest event wins at once (`EVENT_PREEMPTED rule=latest`) | off | off | on |
+| `UseCommitment` | commitment windows (T31); off: a normal hit also stops a swing | off | off | on |
+| `UseDwell` | minimum dwell time `T_dwell` (T32) | off | off | on |
+| `UseRecovery` | recovery protocol (T33); off: `NOTE recovery_off`, no `RECOVERY_START`/`END` | off | off | on |
+| `UseStuckRecovery` | stuck watchdog recovery (T34); off: `STUCK stage=1 action=none` only | off | off | on |
+| `UseLeases` | token leases (T28); off: a dead holder's token is not returned | off | off | on |
+| `UseEngagePriority` | engaged defender priority (T28c) | off | off | on |
+| `UseTargetWatchdog` | reserved for the target watchdog (T35, not built); nothing reads it yet | off | off | on |
+| `UseScriptedTree` | run `BaselineTree` on `BP_AIC_Base` instead of the decision tree | on | off | off |
+
+- The parameters (`DT_AIParams`) are the same in every version; only the layers change.
+- Naive is the Full build with the layers above switched off as built; it has no recovery. On death the NPC still stops moving, its attack montage and its weapon trace, so a dead NPC never hits.
+- Baseline is a stub until T53: `BaselineTree` is empty, so the NPCs run the decision tree with every layer off and log `NOTE baseline_stub`. Baseline logs are not used for evaluation until T53 builds the scripted tree.
+- Test level `Lvl_Core_Test`: key P cycles Full > Naive > Baseline > Full and reloads the level (V was already used). The Game Mode prints "AI VERSION: <name>" in yellow for 5 s at the start of each run.
+- Logs: the `version` column and file name carry the version; `RUN_START` and every `PARAMS` row carry the flags (`docs/eval/ai_log_format.md`).
 
 ## 4. Parameters
 

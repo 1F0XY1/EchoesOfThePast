@@ -191,6 +191,25 @@ older logs still pass:
   reason=stuck_fallback. These rows are not held to the T_stuck spacing.
 Report only (INFO): incidents by end reason, STUCK rows by stage and action, and
 incident times.
+
+Version checks (T36, FR6). The flags of a run are read from RUN_START and compared
+by name with its row of DT_AIVersions.csv (--tables). A log without flags (before
+T36) gets one WARNING and is judged with every layer on, as before. Errors:
+- more than one version in the file, a version not Baseline/Naive/Full, or a file
+  name whose version differs from the column;
+- RUN_START flags missing, not on/off, or different from the DT_AIVersions row;
+- a PARAMS row without the run's version= or with other flags;
+- tokens_ready leases/engprio or TOKEN_* leases not the run's flag (leases not
+  compared after a NOTE test_Z, key Z toggles leases at runtime);
+- NOTE version_error; NOTE baseline_stub with scripted=off; NOTE recovery_off
+  with recov=on; EVENT_PREEMPTED rule=latest with arb=on; RECOVERY_START or
+  RECOVERY_END with recov=off.
+WARNING: NOTE baseline_stub (Baseline stub, not for evaluation until T53).
+Layer gating: rules of a layer whose flag is off still run, but what they find is
+an INFO line "<version>: (layer off: ...) ..." instead of an error or warning:
+commitment and the committed-attack rules (commit), dwell (dwell), recovery
+(recov) and the alarm engaged rule (arb). Format rules stay errors; the token and
+stuck rules follow leases= and action=none in the rows and stay errors.
 """
 import argparse
 import csv
@@ -213,6 +232,17 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
+# T36: E_AIVersion values, and the flag keys of RUN_START/PARAMS mapped to the
+# columns of DT_AIVersions.csv (S_VersionFlags), by name.
+VERSIONS = ("Baseline", "Naive", "Full")
+FLAG_KEYS = {"arb": "UseArbiter", "commit": "UseCommitment", "dwell": "UseDwell",
+             "recov": "UseRecovery", "stuck": "UseStuckRecovery", "leases": "UseLeases",
+             "engprio": "UseEngagePriority", "tgtwd": "UseTargetWatchdog",
+             "scripted": "UseScriptedTree"}
+# T36 codes: EVENT_PREEMPTED rule=latest (arbiter off), NOTE recovery_off (recovery
+# off), NOTE baseline_stub (scripted tree not built yet), NOTE version_error (no
+# DT_AIVersions row for the chosen version).
+T36_NOTES = ("recovery_off", "baseline_stub", "version_error")
 
 
 def table_names(path, columns):
@@ -234,6 +264,100 @@ def breaking_events(path):
     with open(path, newline="", encoding="utf-8") as f:
         return {row["---"].strip() for row in csv.DictReader(f)
                 if row["CanBreakCommitment"].strip().lower() == "true"}
+
+
+def version_table(path):
+    """T36: DT_AIVersions.csv -> {version: {flag key: True/False}}, or None if the
+    file is missing. Columns are read by name (FLAG_KEYS)."""
+    if not os.path.exists(path):
+        return None
+    out = {}
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            out[row["---"].strip()] = {k: row[c].strip().lower() == "true" for k, c in FLAG_KEYS.items()}
+    return out
+
+
+def flag_text(flags):
+    return ";".join(f"{k}={'on' if flags[k] else 'off'}" for k in FLAG_KEYS)
+
+
+def version_checks(path, rows, vtable, errors, warnings, counts):
+    """T36 version checks. Returns (version, flags): flags is {key: True/False} from
+    RUN_START, or None for a log from before T36 (no flags), which is then judged as
+    before (every layer rule on) with one WARNING."""
+    versions = {r["version"] for r in rows}
+    v = rows[0]["version"]
+    first = parse_detail(rows[0]["detail"] or "") if rows[0]["record"] == "RUN_START" else {}
+    present = [k for k in FLAG_KEYS if k in first]
+    if not present:
+        warnings.append("RUN_START has no version flags (log from before T36); all layer rules "
+                        "are checked as for Full")
+        return v, None
+    # a T36 log: every mismatch below is an error
+    if len(versions) != 1:
+        errors.append(f"more than one version in the file: {sorted(versions)}")
+    if v not in VERSIONS:
+        errors.append(f"line 2: version {v!r} is not one of {', '.join(VERSIONS)}")
+    parts = os.path.basename(path).split("_")
+    if len(parts) > 1 and parts[1] != v:
+        errors.append(f"file name says version {parts[1]!r}, the version column says {v!r}")
+    flags = {}
+    for k in FLAG_KEYS:
+        if first.get(k) not in ("on", "off"):
+            errors.append(f"line 2: RUN_START needs {k}=on|off, got {first.get(k)!r}")
+        flags[k] = first.get(k) == "on"
+    if vtable is None:
+        warnings.append("DT_AIVersions.csv not found in --tables; RUN_START flags not compared")
+    elif v not in vtable:
+        errors.append(f"line 2: no DT_AIVersions row for version {v!r}")
+    else:
+        diff = [k for k in FLAG_KEYS if vtable[v][k] != flags[k]]
+        if diff:
+            errors.append(f"line 2: RUN_START flags differ from DT_AIVersions row {v}: "
+                          + ", ".join(f"{k}={'on' if flags[k] else 'off'} (table "
+                                      f"{'on' if vtable[v][k] else 'off'})" for k in diff))
+    leases_fixed = True  # until a NOTE test_Z (key Z toggles leases at runtime)
+    stubs = 0
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        rec, d = r["record"], parse_detail(r["detail"] or "")
+        if rec == "PARAMS" and r["npc_id"]:
+            if d.get("version") != v:
+                errors.append(f"{where}: PARAMS for {r['npc_id']} has version={d.get('version')!r}, "
+                              f"the run is {v!r}")
+            bad = [k for k in FLAG_KEYS if d.get(k) != ("on" if flags[k] else "off")]
+            if bad:
+                errors.append(f"{where}: PARAMS for {r['npc_id']} flags differ from RUN_START: "
+                              + ", ".join(f"{k}={d.get(k)!r}" for k in bad))
+        elif rec == "NOTE" and "test_Z" in d:
+            leases_fixed = False
+        elif rec == "NOTE" and "tokens_ready" in d:
+            for k in ("leases", "engprio"):
+                want = "on" if flags[k] else "off"
+                if d.get(k) != want and (k != "leases" or leases_fixed):
+                    errors.append(f"{where}: tokens_ready {k}={d.get(k)!r}, the run has {k}={want}")
+        elif rec in TOKEN_RECORDS and leases_fixed and "leases" in d:
+            want = "on" if flags["leases"] else "off"
+            if d["leases"] != want:
+                errors.append(f"{where}: {rec} leases={d['leases']}, the run has leases={want}")
+        elif rec == "NOTE" and "version_error" in d:
+            errors.append(f"{where}: NOTE version_error (no DT_AIVersions row): {r['detail']}")
+        elif rec == "NOTE" and "baseline_stub" in d:
+            stubs += 1
+            if not flags["scripted"]:
+                errors.append(f"{where}: NOTE baseline_stub, but the run has scripted=off")
+        elif rec in ("RECOVERY_START", "RECOVERY_END") and not flags["recov"]:
+            errors.append(f"{where}: {rec} for {r['npc_id']}, but the run has recov=off")
+        elif rec == "NOTE" and "recovery_off" in d and flags["recov"]:
+            errors.append(f"{where}: NOTE recovery_off, but the run has recov=on")
+        elif rec == "EVENT_PREEMPTED" and d.get("rule") == "latest" and flags["arb"]:
+            errors.append(f"{where}: EVENT_PREEMPTED rule=latest, but the run has arb=on")
+    if stubs:
+        warnings.append(f"Baseline stub, not for evaluation (T53): {stubs} NOTE baseline_stub "
+                        f"(the scripted tree is not built; NPCs ran the decision tree)")
+    counts["notes"].append(f"version: {v}, {flag_text(flags)}")
+    return v, flags
 
 
 def parse_detail(detail):
@@ -262,7 +386,7 @@ def num(d, key):
         return None
 
 
-def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
+def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtable=None):
     errors, warnings = [], []
     counts = {"STATE_INIT": 0, "STATE_CHANGE": 0, "ILLEGAL_TRANSITION": 0,
               "lose_checked": 0, "search_checked": 0, "DAMAGE": 0, "DEATH": 0,
@@ -511,13 +635,23 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
                     wait_from[npc] = frm
             elif (frm, to) in allowed:
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
+    version, flags = version_checks(path, rows, vtable, errors, warnings, counts)
+    # T36 layer gating: a rule of a layer whose flag is off in RUN_START is not an
+    # error; it is reported as an INFO line "<version>: ..." instead. Logs from
+    # before T36 (flags None) are judged with every layer on.
+    gated = []
+
+    def sink(key, base):
+        return gated if flags is not None and not flags[key] else base
+
     token_checks(rows, errors, warnings, counts, tol)
     circle_checks(rows, params, errors, counts, tol)
-    combat_feel_checks(rows, params, errors, warnings, counts, tol)
-    alarm_checks(rows, params, errors, counts, tol)
-    commitment_checks(rows, params, breaking, errors, counts)
-    dwell_checks(rows, params, breaking, errors, counts, tol, dwell)
-    recovery_checks(rows, params, errors, counts, tol)
+    combat_feel_checks(rows, params, errors, warnings, counts, tol,
+                       sink("commit", errors), sink("commit", warnings))
+    alarm_checks(rows, params, errors, counts, tol, sink("arb", errors))
+    commitment_checks(rows, params, breaking, sink("commit", errors), counts)
+    dwell_checks(rows, params, breaking, sink("dwell", errors), counts, tol, dwell)
+    recovery_checks(rows, params, sink("recov", errors), counts, tol)
     stuck_checks(rows, params, errors, warnings, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
@@ -527,6 +661,9 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False):
         if line is None and dead_state.get(npc) is None:
             died_issues.append(f"end of file: {npc} died at line {died[npc][1]} but no "
                                f"EVENT_POSTED DIED followed")
+    off = [k for k in ("arb", "commit", "dwell", "recov") if flags is not None and not flags[k]]
+    for x in gated:
+        counts["notes"].append(f"{version.lower()}: (layer off: {','.join(off)}) {x}")
     return errors, warnings, len(rows), counts
 
 
@@ -786,12 +923,15 @@ def circle_checks(rows, params, errors, counts, tol):
         counts["notes"].append("fall-back condition: " + ", ".join(f"why={k}: {v}" for k, v in sorted(fallback.items())))
 
 
-def combat_feel_checks(rows, params, errors, warnings, counts, tol):
+def combat_feel_checks(rows, params, errors, warnings, counts, tol, commit_errors=None, commit_warnings=None):
     """Task A-C, T29b, T31 (early) and attack-queue checks, on the rows in file
     order (line = index + 2). Each rule only fires on rows that the newer build
     writes (end=, ENGAGED, QUEUE_POS, ...), so older logs still pass. Limits
     (BurstPattern, EngageExtraBursts) are read from the NPC's PARAMS row; no
-    evaluation threshold is set here (T40)."""
+    evaluation threshold is set here (T40). The committed-attack rules go to
+    commit_errors/commit_warnings (T36: INFO when commit=off)."""
+    commit_errors = errors if commit_errors is None else commit_errors
+    commit_warnings = warnings if commit_warnings is None else commit_warnings
     state = {}  # npc_id -> last state
     died = {}  # npc_id -> time_s of its DEATH row
     damage_at = {}  # (npc_id, time_s rounded) -> causer, from DAMAGE rows
@@ -845,7 +985,7 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
                     if top is not None and burst > top:
                         errors.append(f"{where}: {npc} burst={burst:g} above the largest BurstPattern value {top:g}")
                 if t31 and not t33 and detail.get("reason") == "attack_interrupted":
-                    warnings.append(f"{where}: {npc} attack_interrupted although attacks are committed (T31); "
+                    commit_warnings.append(f"{where}: {npc} attack_interrupted although attacks are committed (T31); "
                                     f"end={end}")
             if rec == "STATE_CHANGE" and frm == "WaitCircle" and "settles" in detail:
                 exits += 1
@@ -859,14 +999,14 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
             if r["event"] == "STAGGERED" and t33:
                 pass
             elif r["event"] == "STAGGERED":
-                errors.append(f"{where}: {npc} STAGGERED while in Attack (attacks are committed, T31)")
+                commit_errors.append(f"{where}: {npc} STAGGERED while in Attack (attacks are committed, T31)")
             else:
                 hit_accepted[npc] = (detail.get("id"), t, i)
         elif rec == "EVENT_CLEARED" and npc in hit_accepted:
             hid, ht, hl = hit_accepted[npc]
             if detail.get("id") == hid:
                 if detail.get("reason") != "committed" or abs(t - ht) > tol:
-                    errors.append(f"line {hl}: {npc} HIT in Attack not cleared as committed at the same time_s "
+                    commit_errors.append(f"line {hl}: {npc} HIT in Attack not cleared as committed at the same time_s "
                                   f"(got reason={detail.get('reason')} at line {i})")
                 hit_accepted.pop(npc)
         elif rec == "ENGAGED":
@@ -918,7 +1058,7 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol):
             elif pos is not None:
                 queue[npc] = int(pos)
     for npc, (hid, ht, hl) in hit_accepted.items():
-        errors.append(f"line {hl}: {npc} HIT in Attack never cleared")
+        commit_errors.append(f"line {hl}: {npc} HIT in Attack never cleared")
     if seen:
         if grants_with_queue:
             counts["notes"].append(f"queue: {not_first} of {grants_with_queue} grants to a queued NPC went to one "
@@ -938,12 +1078,14 @@ def gap(d):
 SEARCH_JITTER = 2.0  # T30: Search lasts T_search plus a random 0 to SEARCH_JITTER s
 
 
-def alarm_checks(rows, params, errors, counts, tol):
+def alarm_checks(rows, params, errors, counts, tol, arb_errors=None):
     """T30 alarm, shout and ally-death checks, on the rows in file order (line =
     index + 2). Only files with at least one ALARM_RAISED or SHOUT row are
     checked, so older logs still pass. R_alarm is read from the PARAMS row.
     The log has no faction column, so role stands in for faction (Defender =
-    Uyghur, Ally = Kyrgyz); this breaks when a role can have two factions."""
+    Uyghur, Ally = Kyrgyz); this breaks when a role can have two factions.
+    The engaged rule (an arbiter rule) goes to arb_errors (T36: INFO when arb=off)."""
+    arb_errors = errors if arb_errors is None else arb_errors
     if not any(r["record"] in ("ALARM_RAISED", "SHOUT") for r in rows):
         return
     engaged_states = {"Chase", "WaitCircle", "Attack"}
@@ -1054,7 +1196,7 @@ def alarm_checks(rows, params, errors, counts, tol):
         rng = param(params, npc, "R_alarm")
         dist = posted.get((npc, ev))
         if st in engaged_states and (rng is None or dist is None or dist <= rng) and (npc, eid) not in cleared:
-            errors.append(f"line {i}: {npc} in {st} accepted {ev} (id {eid}) without EVENT_CLEARED reason=engaged")
+            arb_errors.append(f"line {i}: {npc} in {st} accepted {ev} (id {eid}) without EVENT_CLEARED reason=engaged")
     # Ally death
     for i, t, npc, rl in deaths:
         if npc not in init:
@@ -1532,9 +1674,10 @@ def main():
     trans = os.path.join(a.tables, "DT_AllowedTransitions.csv")
     states = table_names(trans, ["From", "To"])
     allowed = table_pairs(trans)
+    vtable = version_table(os.path.join(a.tables, "DT_AIVersions.csv"))
     lines, failed = [], 0
     for path in a.logs:
-        errors, warnings, n, counts = check(path, events, states, allowed, breaking, a.tol, a.dwell)
+        errors, warnings, n, counts = check(path, events, states, allowed, breaking, a.tol, a.dwell, vtable)
         status = "OK" if not errors else "ERRORS"
         failed += bool(errors)
         lines.append(f"{path}: {status}, {n} rows, {counts['STATE_INIT']} STATE_INIT, "
