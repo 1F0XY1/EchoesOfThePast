@@ -23,8 +23,9 @@ from that NPC's PARAMS row (key=value pairs in detail), never typed here:
   step 15c): an NPC that entered Chase with reason attacked;... and has not
   seen anyone since starts its T_lose timer on entering Chase, so for it the
   time is measured from that STATE_CHANGE (or the later SIGHT_LOST). A Chase >
-  Search with reason stuck_fallback (T34 stuck watchdog) is not a lost target and
-  is not checked here (see the stuck checks);
+  Search with reason stuck_fallback (T34 stuck watchdog) or target_invalid (T35
+  target watchdog) is not a lost target and is not checked here (see the stuck
+  and target checks);
 - each Search > Patrol or Search > HoldPost STATE_CHANGE with reason
   search_timeout comes at least T_search after the NPC entered Search, and
   (T30 look-around) at most T_search + SEARCH_JITTER (2 s) after it.
@@ -142,7 +143,11 @@ priority of the event in the STATE_CHANGE that entered it (ROUTINE = 6 if none).
 Judged only in files with at least one EVENT_QUEUED rule=dwell, or with --dwell:
 - no STATE_CHANGE less than T_dwell (+ --tol) after the NPC's previous STATE_CHANGE,
   unless its event has a higher priority than the state it leaves, it ends Attack
-  (commitment window, T31) or it goes to Dead. The spawn state has no dwell time;
+  (commitment window, T31) or it goes to Dead. The spawn state has no dwell time.
+  T35 (13 Dec 2026): also not for a change with event TARGET_INVALID at the same
+  time_s as the NPC's Attack > ... change (the event was held by the commitment
+  window and is accepted as the attack ends, the exception below; the target is no
+  longer valid, so the NPC does not wait in a state that has no target);
 - no EVENT_ACCEPTED of an event of equal or lower priority during the dwell time,
   except priority 1 events (CanBreakCommitment) and the queue evaluated at the
   moment an attack ends (same time_s as Attack > ...);
@@ -209,7 +214,37 @@ Layer gating: rules of a layer whose flag is off still run, but what they find i
 an INFO line "<version>: (layer off: ...) ..." instead of an error or warning:
 commitment and the committed-attack rules (commit), dwell (dwell), recovery
 (recov) and the alarm engaged rule (arb). Format rules stay errors; the token and
-stuck rules follow leases= and action=none in the rows and stay errors.
+stuck rules follow leases= and action=none in the rows and stay errors. T35: the
+target-watchdog behaviour rules (tgtwd) are reported as "<version>: (layer off:
+target) ..." lines, with kept_s (how long NPCs kept an invalid target).
+
+Target-watchdog checks (T35, FR3/FR6, scenarios 2 and 4; ai_log_format.md 3.14).
+Only files with INVALID_TARGET/RETARGET/NOTE ignored_invalid rows or T_unreach in
+PARAMS (the T35 build) are checked:
+- INVALID_TARGET only in Chase, WaitCircle or Attack; NOTE ignored_invalid only
+  with tgtwd=on;
+- INVALID_TARGET why is dead, gone, not_enemy or unreachable (unreachable has a
+  numeric for=), action is posted or none, and action=none exactly when tgtwd=off;
+  state= is the NPC's state; why=dead needs an earlier DEATH of target_id;
+- action=posted has an EVENT_POSTED TARGET_INVALID of that NPC at the same time_s;
+- an NPC in Chase, WaitCircle or Attack whose target (target= of its last state
+  row, or its last RETARGET) dies writes INVALID_TARGET why=dead within 0.55 s
+  (0.25 s tick plus margin), unless it has left the fight by then;
+- tgtwd=on: every incident ends with exactly one RETARGET (one still open at the
+  end of the log is a WARNING); its why=/from= match the INVALID_TARGET, took= is
+  the incident time (0.05 s tolerance); action=retarget names a new target that has
+  not died, and from WaitCircle comes with STATE_CHANGE WaitCircle > Chase
+  reason=retarget at the same time_s; action=search comes with STATE_CHANGE >
+  Search (or > Chase) reason=target_invalid at the same time_s, and the reverse;
+- tgtwd=on: no EVENT_POSTED ENEMY_SEEN with a source that has died, and no
+  STATE_CHANGE into Chase/WaitCircle/Attack with target=<dead> later than 0.55 s
+  after that DEATH;
+- tgtwd=off: no RETARGET row at all.
+Report only (INFO): incidents by why, endings by action, the longest took=,
+ignored sightings by why. Codes written by T35: STATE_CHANGE reason=retarget and
+reason=target_invalid, EVENT_CLEARED reason=retargeted, no_target, target_valid and
+target_invalid, NOTE ignored_invalid, TOKEN_RELEASED reason=target_invalid and
+target_gone, burst end=target_gone.
 """
 import argparse
 import csv
@@ -228,7 +263,7 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
            "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS",
            "ALARM_RAISED", "SHOUT", "RECOVERY_START", "RECOVERY_END",
-           "STUCK", "STUCK_END"}
+           "STUCK", "STUCK_END", "INVALID_TARGET", "RETARGET"}
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
@@ -370,6 +405,18 @@ def parse_detail(detail):
     return out
 
 
+def gone_target(r, detail):
+    """T35 fix: the target_id whose actor was destroyed (player pawn replaced, key 1),
+    from INVALID_TARGET why=gone, TOKEN_RELEASED reason=target_gone or ENGAGE_END
+    reason=target_gone; None for any other row. A later actor with the same id is a
+    new actor: its health, death and engagement start fresh."""
+    rec = r["record"]
+    if ((rec == "INVALID_TARGET" and detail.get("why") == "gone")
+            or (rec in ("TOKEN_RELEASED", "ENGAGE_END") and detail.get("reason") == "target_gone")):
+        return r["target_id"] or None
+    return None
+
+
 def param(params, npc, key):
     """Float value of key in npc's PARAMS row, or None if missing."""
     try:
@@ -455,6 +502,11 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtabl
         # State checks (T19)
         npc, frm, to = r["npc_id"], r["from_state"], r["to_state"]
         detail = parse_detail(r["detail"])
+        gone = gone_target(r, detail)
+        if gone and gone not in current:  # T35 fix: a replaced pawn (not an NPC with states)
+            health.pop(gone, None)
+            died.pop(gone, None)
+            zero_hp.pop(gone, None)
         if rec == "PARAMS" and npc:
             params[npc] = detail
         elif rec == "EVENT_POSTED" and npc and "ally_spotted" in detail:
@@ -562,8 +614,9 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtabl
                     errors.append(f"{where}: {npc} {frm} > {to} is not in DT_AllowedTransitions")
                 current[npc] = to
                 # Timing checks (T20)
-                if frm == "Chase" and to == "Search" and detail.get("reason") == "stuck_fallback":
-                    attacked_chase.pop(npc, None)  # T34: the stuck watchdog gave up, not a lost target
+                if frm == "Chase" and to == "Search" and detail.get("reason") in ("stuck_fallback",
+                                                                                  "target_invalid"):
+                    attacked_chase.pop(npc, None)  # T34/T35: a watchdog gave up, not a lost target
                 elif frm == "Chase" and to == "Search":
                     counts["lose_checked"] += 1
                     t_lose = param(params, npc, "T_lose")
@@ -653,6 +706,7 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtabl
     dwell_checks(rows, params, breaking, sink("dwell", errors), counts, tol, dwell)
     recovery_checks(rows, params, sink("recov", errors), counts, tol)
     stuck_checks(rows, params, errors, warnings, counts, tol)
+    target_checks(rows, flags, version, errors, warnings, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -679,6 +733,7 @@ def token_checks(rows, errors, warnings, counts, tol):
     died = {}  # npc_id -> time_s of its DEATH row
     pending_dead = {}  # npc_id -> (time_s, line) waiting for TOKEN_RELEASED reason=dead
     lost_in_attack = set()  # NPCs whose token was taken away while in Attack
+    lost_target_info = []  # T35 fix: tokens taken back in Attack because the target died or was replaced
     released_at = {}  # npc_id -> (time_s, reason) of its last TOKEN_RELEASED
     leases_on = {}  # target_id -> leases flag from its last TOKEN row
     lease_len = {}  # target_id -> lease from its last TOKEN_GRANTED row
@@ -695,6 +750,9 @@ def token_checks(rows, errors, warnings, counts, tol):
             continue
         rec, npc, tgt = r["record"], r["npc_id"], r["target_id"]
         detail = parse_detail(r["detail"] or "")
+        gone = gone_target(r, detail)
+        if gone and gone not in state:  # T35 fix: the replaced pawn's death no longer counts
+            died.pop(gone, None)
         for n, (td, line) in list(pending_dead.items()):
             if t > td + tol:
                 errors.append(f"line {line}: {n} DEATH while holding a token, but no TOKEN_RELEASED "
@@ -708,7 +766,8 @@ def token_checks(rows, errors, warnings, counts, tol):
                 if frm == "Attack" and to == "WaitCircle":
                     rel = released_at.get(npc)
                     ok = (rel is not None and abs(rel[0] - t) <= tol
-                          and rel[1] in ("attack_done", "attack_interrupted", "approach_failed"))
+                          and rel[1] in ("attack_done", "attack_interrupted", "approach_failed",
+                                         "target_unreachable"))
                     if not ok and npc not in lost_in_attack:
                         errors.append(f"{where}: {npc} Attack > WaitCircle without TOKEN_RELEASED "
                                       f"attack_done/attack_interrupted at the same time_s")
@@ -772,10 +831,15 @@ def token_checks(rows, errors, warnings, counts, tol):
                 if reason == "dead":
                     pending_dead.pop(npc, None)
             if npc and state.get(npc) == "Attack" and reason not in ("attack_done", "attack_interrupted",
-                                                                       "approach_failed"):
+                                                                       "approach_failed", "target_unreachable"):
                 lost_in_attack.add(npc)
-                warnings.append(f"{where}: {npc} lost its token ({rec} reason={reason}) while still "
-                                f"in Attack")
+                if reason in ("target_dead", "target_gone"):
+                    # T35 fix: the target died or was replaced; the token system takes all
+                    # tokens back at once, so this is expected (INFO, not a warning)
+                    lost_target_info.append(f"{npc} line {i} ({reason})")
+                else:
+                    warnings.append(f"{where}: {npc} lost its token ({rec} reason={reason}) while still "
+                                    f"in Attack")
         elif rec == "TOKEN_RENEWED":
             # T28a: a swing renews its lease; the stale-token rule then measures
             # the lease from this row. Renewing a token the NPC does not hold is an error.
@@ -802,6 +866,9 @@ def token_checks(rows, errors, warnings, counts, tol):
     for n, (td, line) in pending_dead.items():
         errors.append(f"line {line}: {n} DEATH while holding a token, but no TOKEN_RELEASED reason=dead")
     if counts["token_rows"]:
+        if lost_target_info:
+            counts["notes"].append("tokens: taken back in Attack because the target died or was replaced "
+                                   "(expected, T35): " + ", ".join(lost_target_info))
         if max_waited is not None:
             counts["notes"].append(f"fairness: largest waited={max_waited:g} s")
         if longest_hold is not None:
@@ -956,6 +1023,10 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol, commit_error
             continue
         rec, npc, tgt = r["record"], r["npc_id"], r["target_id"]
         detail = parse_detail(r["detail"] or "")
+        if rec == "INVALID_TARGET" and detail.get("why") == "gone" and tgt:
+            # T35 fix: the target actor was replaced; its engagement ended with it
+            # (logs before the fix have no ENGAGE_END reason=target_gone)
+            engaged.pop(tgt, None)
         if rec == "DEATH" and npc:
             died[npc] = t
             queue.pop(npc, None)
@@ -1022,7 +1093,9 @@ def combat_feel_checks(rows, params, errors, warnings, counts, tol, commit_error
                 engaged[tgt] = (npc, t)
         elif rec == "ENGAGE_END":
             cur = engaged.get(tgt)
-            if not cur or cur[0] != npc:
+            if not cur and detail.get("reason") == "target_gone":
+                pass  # T35 fix: written when the target actor is destroyed; nothing open to close
+            elif not cur or cur[0] != npc:
                 errors.append(f"{where}: ENGAGE_END {npc}, which is not the engaged NPC on {tgt}")
             else:
                 emax = param(params, npc, "EngageMax")
@@ -1341,7 +1414,9 @@ def dwell_checks(rows, params, breaking, errors, counts, tol, force=False):
                 if to == last[2]:
                     k = f"{to} > {frm} > {to}"
                     reversals[k] = reversals.get(k, 0) + 1
-                if frm != "Attack" and to != "Dead":
+                # T35: TARGET_INVALID held by the commitment window and accepted as the attack ends
+                at_attack_end = ev == "TARGET_INVALID" and last[2] == "Attack" and abs(t - last[0]) <= tol
+                if frm != "Attack" and to != "Dead" and not at_attack_end:
                     if prio < last[1]:
                         early += 1
                     else:
@@ -1656,6 +1731,214 @@ def stuck_checks(rows, params, errors, warnings, counts, tol):
         counts["notes"].append(f"stuck incident time: {len(took_list)} closed, {min(took_list):.3f} to "
                                f"{max(took_list):.3f} s, median {statistics.median(took_list):.3f} s; "
                                f"no limit set (T40)")
+
+
+FIGHT_STATES = {"Chase", "WaitCircle", "Attack"}
+TGT_WHY = {"dead", "gone", "not_enemy", "unreachable"}
+TGT_OPEN_ACTIONS = {"posted", "none"}
+TGT_END_ACTIONS = {"retarget", "search", "kept", "cleared"}
+TGT_DETECT = 0.25 + 0.3  # T35: the watchdog ticks every 0.25 s, plus a margin for slow frames
+TGT_TOOK_TOL = 0.05  # took= is written from the game clock, time_s from the log clock
+
+
+def target_checks(rows, flags, version, errors, warnings, counts, tol):
+    """T35 target-watchdog checks, on the rows in file order (line = index + 2).
+    Only files with at least one INVALID_TARGET or RETARGET row, or with T_unreach
+    in a PARAMS row (the T35 build), are checked, so older logs still pass. With tgtwd=off the behaviour
+    rules go to INFO lines "<version>: (layer off: target) ..."; the format rules
+    and 'action=none iff tgtwd=off' stay errors."""
+    has_rows = any(r["record"] in ("INVALID_TARGET", "RETARGET")
+                   or (r["record"] == "NOTE" and "ignored_invalid" in (r["detail"] or "")) for r in rows)
+    ignored = {}  # why -> NOTE ignored_invalid rows (report only)
+    t35_build = any(r["record"] == "PARAMS" and "T_unreach=" in (r["detail"] or "") for r in rows)
+    if not (has_rows or t35_build):
+        return  # a log from before the T35 build
+    on = True if flags is None else flags["tgtwd"]
+    gated = []
+    beh = errors if on else gated  # behaviour rules of the layer
+    beh_w = warnings if on else gated
+    state, target, target_line = {}, {}, {}  # npc -> state; npc -> current target id (target= / RETARGET)
+    died = {}  # actor id -> time_s of its DEATH
+    open_inc = {}  # npc -> dict(start, why, old, line, kept_from)
+    posted_inv = set()  # (npc, round(time_s, 3)) of EVENT_POSTED TARGET_INVALID
+    retarget_sc = {}  # (npc, round(t, 3)) -> line of STATE_CHANGE reason=retarget
+    search_sc = set()  # (npc, round(t, 3)) of STATE_CHANGE > Search/Chase reason=target_invalid
+    want_detect = []  # (npc, dead id, death time, line) waiting for INVALID_TARGET why=dead
+    by_why, by_action, took_list, kept_list = {}, {}, [], []
+    off_open = {}  # tgtwd=off: npc -> (start, line) of an INVALID_TARGET, closed when it leaves the fight
+    for r in rows:
+        if r["record"] == "EVENT_POSTED" and r["event"] == "TARGET_INVALID" and r["npc_id"]:
+            try:
+                posted_inv.add((r["npc_id"], round(float(r["time_s"]), 3)))
+            except ValueError:
+                pass
+    end_t = None
+    for i, r in enumerate(rows, start=2):
+        where = f"line {i}"
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        end_t = t
+        rec, npc, tgt = r["record"], r["npc_id"], r["target_id"]
+        d = parse_detail(r["detail"] or "")
+        key = (npc, round(t, 3))
+        # detection windows that have run out
+        for w in list(want_detect):
+            n, dead, td, line = w
+            if t > td + TGT_DETECT:
+                want_detect.remove(w)
+                if state.get(n) in FIGHT_STATES and target.get(n) == dead and n not in died:
+                    beh.append(f"line {line}: {n} kept dead target {dead} in {state[n]} for "
+                               f"{TGT_DETECT:g} s after its DEATH without INVALID_TARGET why=dead")
+        if rec == "DEATH" and npc:
+            died[npc] = t
+            for n, st in state.items():
+                if st in FIGHT_STATES and target.get(n) == npc and n != npc:
+                    want_detect.append((n, npc, t, i))
+            if npc in off_open:
+                s0, _ = off_open.pop(npc)
+                kept_list.append(t - s0)
+            continue
+        if rec in ("STATE_INIT", "STATE_CHANGE") and npc:
+            frm, to = r["from_state"], r["to_state"]
+            reason = d.get("reason", "")
+            if to in FIGHT_STATES:
+                if "target" in d:
+                    target[npc] = d["target"]
+                    target_line[npc] = i
+                    dead_t = died.get(d["target"])
+                    if rec == "STATE_CHANGE" and on and dead_t is not None and t > dead_t + TGT_DETECT:
+                        beh.append(f"{where}: {npc} {frm} > {to} with target={d['target']}, which died "
+                                   f"at time_s {dead_t}")
+            else:
+                target.pop(npc, None)
+                if npc in off_open:
+                    s0, _ = off_open.pop(npc)
+                    kept_list.append(t - s0)
+            if rec == "STATE_CHANGE" and reason == "retarget":
+                retarget_sc[key] = i
+                if not (frm == "WaitCircle" and to == "Chase"):
+                    beh.append(f"{where}: {npc} STATE_CHANGE reason=retarget is {frm} > {to} "
+                               f"(expected WaitCircle > Chase)")
+            if rec == "STATE_CHANGE" and reason == "target_invalid":
+                search_sc.add(key)
+                if to not in ("Search", "Chase"):
+                    beh.append(f"{where}: {npc} STATE_CHANGE reason=target_invalid to {to} "
+                               f"(expected Search, or Chase as fallback)")
+            state[npc] = to
+            continue
+        if rec == "EVENT_POSTED" and r["event"] == "ENEMY_SEEN" and on and tgt in died and t > died[tgt] + tol:
+            errors.append(f"{where}: {npc} EVENT_POSTED ENEMY_SEEN with source {tgt}, which died at "
+                          f"time_s {died[tgt]} (tgtwd=on ignores dead targets)")
+            continue
+        if rec == "NOTE" and "ignored_invalid" in d:
+            ignored[d.get("why")] = ignored.get(d.get("why"), 0) + 1
+            if not on:
+                errors.append(f"{where}: {npc} NOTE ignored_invalid with tgtwd=off (the watchdog ignores "
+                              f"no sighting when off)")
+            continue
+        if rec == "INVALID_TARGET":
+            why, action = d.get("why"), d.get("action")
+            if why not in TGT_WHY:
+                errors.append(f"{where}: INVALID_TARGET why={why!r} is not one of {sorted(TGT_WHY)}")
+            if action not in TGT_OPEN_ACTIONS:
+                errors.append(f"{where}: INVALID_TARGET action={action!r} is not posted or none")
+            elif (action == "none") == on:
+                errors.append(f"{where}: INVALID_TARGET action={action} with tgtwd={'on' if on else 'off'} "
+                              f"(action=none exactly when the watchdog is off)")
+            if state.get(npc) not in FIGHT_STATES:
+                errors.append(f"{where}: {npc} INVALID_TARGET in state {state.get(npc)} (only in Chase, "
+                              f"WaitCircle or Attack)")
+            if d.get("state") != state.get(npc):
+                errors.append(f"{where}: {npc} INVALID_TARGET state={d.get('state')}, but its state is "
+                              f"{state.get(npc)}")
+            if why == "dead" and tgt and tgt not in died:
+                errors.append(f"{where}: {npc} INVALID_TARGET why=dead, but {tgt} has no DEATH before it")
+            if why == "unreachable" and num(d, "for") is None:
+                errors.append(f"{where}: {npc} INVALID_TARGET why=unreachable without numeric for=")
+            if action == "posted" and key not in posted_inv:
+                errors.append(f"{where}: {npc} INVALID_TARGET action=posted without EVENT_POSTED "
+                              f"TARGET_INVALID at the same time_s")
+            by_why[why] = by_why.get(why, 0) + 1
+            want_detect[:] = [w for w in want_detect if not (w[0] == npc and w[1] == tgt)]
+            if on:
+                if npc in open_inc:
+                    errors.append(f"{where}: {npc} INVALID_TARGET while its incident from line "
+                                  f"{open_inc[npc]['line']} is still open")
+                open_inc[npc] = {"start": t, "why": why, "old": tgt, "line": i}
+            else:
+                off_open.setdefault(npc, (t, i))
+            continue
+        if rec == "RETARGET":
+            action = d.get("action")
+            by_action[action] = by_action.get(action, 0) + 1
+            if not on:
+                errors.append(f"{where}: {npc} RETARGET with tgtwd=off (the watchdog only logs "
+                              f"INVALID_TARGET action=none when off)")
+                continue
+            if action not in TGT_END_ACTIONS:
+                errors.append(f"{where}: RETARGET action={action!r} is not one of {sorted(TGT_END_ACTIONS)}")
+            o = open_inc.pop(npc, None)
+            if o is None:
+                errors.append(f"{where}: {npc} RETARGET action={action} without an open INVALID_TARGET")
+                continue
+            if d.get("why") != o["why"] or d.get("from") != o["old"]:
+                errors.append(f"{where}: {npc} RETARGET why={d.get('why')};from={d.get('from')}, its "
+                              f"INVALID_TARGET (line {o['line']}) has why={o['why']};target {o['old']}")
+            took = num(d, "took")
+            if took is None or abs(took - (t - o["start"])) > TGT_TOOK_TOL:
+                errors.append(f"{where}: {npc} RETARGET took={d.get('took')}, but the incident opened "
+                              f"{t - o['start']:.3f} s before (line {o['line']})")
+            else:
+                took_list.append((took, npc, action, i))
+            if action == "retarget":
+                if not tgt or tgt == o["old"]:
+                    errors.append(f"{where}: {npc} RETARGET action=retarget to {tgt!r}, not a new target")
+                elif tgt in died:
+                    errors.append(f"{where}: {npc} RETARGET action=retarget to {tgt}, which died at "
+                                  f"time_s {died[tgt]}")
+                if key in retarget_sc:
+                    retarget_sc.pop(key)
+                elif state.get(npc) == "WaitCircle":
+                    errors.append(f"{where}: {npc} retargeted in WaitCircle without STATE_CHANGE "
+                                  f"WaitCircle > Chase reason=retarget at the same time_s")
+                target[npc] = tgt
+            elif action == "search":
+                if key not in search_sc:
+                    errors.append(f"{where}: {npc} RETARGET action=search without STATE_CHANGE > Search "
+                                  f"(or > Chase) reason=target_invalid at the same time_s")
+                search_sc.discard(key)
+            continue
+    for (n, tk), line in retarget_sc.items():
+        errors.append(f"line {line}: {n} STATE_CHANGE reason=retarget without RETARGET action=retarget "
+                      f"at the same time_s")
+    for n, tk in search_sc:
+        if on:
+            errors.append(f"time_s {tk}: {n} STATE_CHANGE reason=target_invalid without RETARGET "
+                          f"action=search at the same time_s")
+    for n, o in open_inc.items():
+        warnings.append(f"line {o['line']}: {n} target incident why={o['why']} still open at the end of the log")
+    for n, (s0, line) in off_open.items():
+        if end_t is not None:
+            kept_list.append(end_t - s0)
+    counts["notes"].append("target: incidents by why: "
+                           + (", ".join(f"{k} {v}" for k, v in sorted(by_why.items(), key=str)) or "none")
+                           + "; endings by action: "
+                           + (", ".join(f"{k} {v}" for k, v in sorted(by_action.items(), key=str)) or "none"))
+    if ignored:
+        counts["notes"].append("target: sightings ignored (NOTE ignored_invalid) by why: "
+                               + ", ".join(f"{k} {v}" for k, v in sorted(ignored.items(), key=str)))
+    if took_list:
+        lt = max(took_list)
+        counts["notes"].append(f"target: longest incident took={lt[0]:.3f} s ({lt[1]}, {lt[2]}, line {lt[3]}); "
+                               f"no limit set (T40)")
+    if not on and kept_list:
+        gated.append(f"kept_s (invalid target kept until the NPC left the fight or the log ended): "
+                     f"{len(kept_list)} incidents, {min(kept_list):.3f} to {max(kept_list):.3f} s, "
+                     f"median {statistics.median(kept_list):.3f} s")
+    for x in gated:
+        counts["notes"].append(f"{(version or '').lower()}: (layer off: target) {x}")
 
 
 def main():

@@ -1,0 +1,4 @@
+---,UseArbiter,UseCommitment,UseDwell,UseRecovery,UseStuckRecovery,UseLeases,UseEngagePriority,UseTargetWatchdog,UseScriptedTree
+Baseline,False,False,False,False,False,False,False,False,True
+Naive,False,False,False,False,False,False,False,False,False
+Full,True,True,True,True,True,True,True,True,False
