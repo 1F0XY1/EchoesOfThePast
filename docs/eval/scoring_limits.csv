@@ -1,0 +1,13 @@
+Name,Unit,UsedIn,Meaning,Derivation,Value,Source,Frozen
+ReactionLimit,s,SC1 1.1,"Longest time from the first SIGHT_GAINED of the player to the change to Chase","Perception update interval plus the arbiter's check interval plus Tol; decided from the design before T42, not from pilot results",,,
+LoseTol,s,SC1 1.2,"Allowed lateness of Chase > Search after T_lose","One check interval of the chase sight timer plus Tol",,,
+LKLRadius,cm,SC1 1.3,"Distance at which the last known location counts as reached (NOTE lkl_reached)","The acceptance radius of the Search move to the last known location (read from the Blueprint in T39)",,,
+SearchJitter,s,SC1 1.4,"Largest random extra time added to T_search (conflict C3)","Upper bound of the random extra time in the build (T30); read from the build, not chosen. Empty if Bekhan switches the jitter off for evaluation",,,
+ArriveLimit,s,SC2 2.1,"Longest time from the SCENARIO block mark to arrival at the destination, an alternative or a fall-back point","Route length after the block divided by the walk speed, plus the time of a full staged recovery (3 x T_stuck), plus Tol",,,
+StuckTol,s,SC2 2.2,"Allowed lateness of the next STUCK stage after T_stuck (conflict C2)","The stuck watchdog's check interval plus Tol (the checker uses a tolerance for the same rule, ai_log_format 3.12)",,,
+SettleTime,s,SC3 3.1,"Time after SCENARIO window_end at which the final state is read","T_stale plus T_dwell plus the arbiter's check interval, so every queued event has been accepted or expired",,,
+RetargetLimit,s,SC4 4.4 4.5,"Longest time from target invalidation (DEATH or SCENARIO replace) to Search or a new target","The target watchdog's check interval plus the longest commitment window (one burst) plus Tol",,,
+FairnessLimit,s,SC5 5.2,"Longest time a waiting NPC waits for a token","From MaxAttackers, the longest burst (BurstPattern, BurstGap), AttackCooldown and the number of NPCs that can be ahead in the queue for the planned N; decided before T42",,,
+DeadlockTime,s,G3 SC5,"Shortest blocked period (waiting NPCs, no grant, only stale tokens) that counts as a token deadlock","Not shorter than StaleTol plus one token request interval; recommended equal to FairnessLimit so that every deadlock also fails fairness",,,
+StaleTol,s,G3 SC4 4.3,"Allowed delay before a token of a dead holder, a holder out of Attack, or an old lease counts as stale","The token component's check interval (leases are checked at the next request) plus Tol",,,
+Tol,s,all,"General timing tolerance","Not below the 0.25 s check interval of the watchdogs and the staleness check (ai_log_format 3.1, 3.12, 3.14)",,,

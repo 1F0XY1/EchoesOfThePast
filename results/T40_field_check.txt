@@ -1,0 +1,51 @@
+Oracle field check (T40): 46 fields, 2 log file(s)
+Files: DEV_Full_seed0_20261213-220226.csv, DEV_Naive_seed0_20261213-215235.csv
+
+RUN_START                          seen (2/2 files)                   used in V1, V3
+RUN_START arb                      seen (2/2 files)                   used in V3
+RUN_END                            seen (2/2 files)                   used in V1, V7
+RUN_END reason=complete            planned: E2 (T37)                  used in V7
+PARAMS T_lose                      seen (2/2 files)                   used in 1.2
+PARAMS T_search                    seen (2/2 files)                   used in 1.4
+PARAMS T_dwell                     seen (2/2 files)                   used in 3.1 oscillation
+PARAMS T_stuck                     seen (2/2 files)                   used in 2.2
+PARAMS T_lease                     seen (2/2 files)                   used in 3.1 stale token
+PARAMS MaxAttackers                seen (2/2 files)                   used in 5.1
+STATE_INIT init_patrol             seen (2/2 files)                   used in 3.1 home state
+STATE_CHANGE                       seen (2/2 files)                   used in 1.1 to 5.2
+STATE_CHANGE search_timeout        documented, not in these logs      used in 1.4
+STATE_CHANGE sight_lost            seen (1/2 files)                   used in 1.2
+STATE_CHANGE attack_done           seen (2/2 files)                   used in 4.1
+STATE_CHANGE attack_interrupted    documented, not in these logs      used in 4.1, 4.2
+STATE_CHANGE target_dead           seen (1/2 files)                   used in 4.1
+STATE_CHANGE target_gone           documented, not in these logs      used in 4.1
+STATE_CHANGE approach_failed       seen (2/2 files)                   used in 4.1
+ILLEGAL_TRANSITION                 documented, not in these logs      used in G1
+PERCEPTION SIGHT_GAINED            seen (2/2 files)                   used in 1.1
+PERCEPTION SIGHT_LOST              seen (2/2 files)                   used in 1.2
+DAMAGE                             seen (2/2 files)                   used in 4.5
+DEATH                              seen (1/2 files)                   used in 3.1, 4.4
+TOKEN_GRANTED waited               seen (2/2 files)                   used in 5.2
+TOKEN_DENIED ahead                 seen (2/2 files)                   used in 5.2
+TOKEN_RELEASED reason              seen (2/2 files)                   used in 3.1 stale token
+TOKEN_EXPIRED reason               documented, not in these logs      used in 3.1 stale token
+TOKEN_RENEWED                      seen (2/2 files)                   used in 3.1 stale token
+STUCK action                       documented, not in these logs      used in 2.2, G2
+STUCK stage                        documented, not in these logs      used in 2.2
+STUCK_END reason                   documented, not in these logs      used in 2.1, G2
+INVALID_TARGET action              seen (1/2 files)                   used in metric
+SCENARIO setup                     planned: E1 (T37)                  used in V5
+SCENARIO subjects                  planned: E1 (T37)                  used in who is scored (2.2)
+SCENARIO show                      planned: E1 (T38)                  used in 1.1
+SCENARIO hide                      planned: E1 (T38)                  used in 1.2, V6
+SCENARIO block                     planned: E1 (T54)                  used in 2.1
+SCENARIO goal_reached              planned: E4 (T54)                  used in 2.1
+SCENARIO stim                      planned: E1 (T55)                  used in 3.1 to 3.3
+SCENARIO window_end                planned: E1 (T55)                  used in 3.1
+SCENARIO interrupt                 planned: E1 (T56)                  used in 4.2
+SCENARIO kill                      planned: E1 (T56)                  used in 4.4
+SCENARIO replace                   planned: E1 (T56)                  used in 4.4
+NOTE lkl_reached                   planned: E3 (T39)                  used in 1.3
+TARGET_SET inst                    planned: E5 (T56)                  used in 4.4
+
+MISSING: 0 (OK)

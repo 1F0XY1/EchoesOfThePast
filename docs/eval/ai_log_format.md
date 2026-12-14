@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-14: scoring definitions (T40): section 4 now points to `docs/eval/scoring_oracle.md` and lists the planned fields E1 to E8 (record `SCENARIO`, `RUN_END` harness reasons, `NOTE lkl_reached`, record `TARGET_SET`, seeded randomness, Baseline rows, checker error labels). No record, key or check changed in the logger or in `check_ailog.py`.
 - 2026-12-13 (T35 fix): new reason codes `target_dead`, `target_unreachable` (and `target_gone`) on Attack > WaitCircle and `TOKEN_RELEASED` from the target watchdog (walk-in ended); `ENGAGE_END reason=target_gone`; `EVENT_POSTED` TARGET_INVALID for a gone target has an empty target_id and the old id in the detail key `tgt` (3.1); `EVENT_EXPIRED` `why=source_gone` (a queued ENEMY_SEEN whose source was destroyed); `GetNPCId` writes `None` for a destroyed actor; checker changes in 3.3, 3.5 and 3.7. Logs up to `DEV_*_20261213-175420` were written before some or all of these fixes.
 - 2026-12-13: target watchdog (T35): records `INVALID_TARGET` and `RETARGET` (section 3); keys `why`, `inst`, `for`, `from` (3.1); codes `retarget`, `target_invalid`, `ignored_invalid`, `retargeted`, `no_target`, `target_valid`, `target_gone` and burst `end=target_gone` (3.2); target checks (3.14); `tgtwd` gating (3.13); a TARGET_INVALID change at the end of an attack is not held to `T_dwell` (3.10); SC2 and SC4 rows (section 4). New `PARAMS` key `T_unreach`. DEV logs `DEV_*_20261213-1705*` to `-1707*` are from the first T35 build (an attack swing could still start on a destroyed player, fixed the same day).
 - 2026-12-12: T36 fix: with recovery off (`recov=off`) the end of a hit reaction no longer writes `RECOVERY_END` (the T36 build wrote it with `took=` = game time); `RECOVERY_START`/`RECOVERY_END` with `recov=off` is now an error (3.13). Logs `DEV_*_20261212-202929`, `-202954` and `-203020` were written before this fix.
@@ -457,15 +458,23 @@ Only files with an `INVALID_TARGET`, `RETARGET` or `NOTE ignored_invalid` row, o
 | An incident still open at the end of the log | warning |
 | Incidents by `why`, endings by `action`, the longest `took`, ignored sightings by `why`; with `tgtwd=off` `kept_s` | INFO only |
 
-## 4. What the scoring needs from the log (for T40)
+## 4. What the scoring needs from the log (T40)
 
-Not results; only which rows each scenario's success condition will read.
+The scoring definitions (oracle) are in `docs/eval/scoring_oracle.md` (T40, 14 Dec 2026). Its section 10 lists every record and key it reads; `tools/scoring/check_oracle_fields.py` checks that list against logs and this file. Its limits are named in `docs/eval/scoring_limits.csv` (values set later, frozen in T76).
 
-| Scenario | Rows it relies on |
-|---|---|
-| SC1 Detection and loss | `STATE_INIT` (start state of each NPC), `PERCEPTION` SIGHT_GAINED / SIGHT_LOST, `STATE_CHANGE` Patrol>Chase, Chase>Search, Search>Patrol with `time_s`; since T32 state reversals within `T_dwell` (3.10) |
-| SC2 Navigation disruption | `STATE_CHANGE`, plus the stuck records from T34: `STUCK` (stage and action of each recovery step) and `STUCK_END` (how and when the incident ended, `took`); `STATE_CHANGE` `stuck_fallback` (3.12). Since T35 an unreachable target: `INVALID_TARGET why=unreachable` and its `RETARGET` (3.14) |
-| SC3 Conflicting stimuli | `EVENT_POSTED` order, `EVENT_ACCEPTED`, `EVENT_PREEMPTED`, `EVENT_EXPIRED`, final `STATE_CHANGE`; `seq` for order within a frame; since T32 `EVENT_QUEUED` `rule=dwell` and state reversals within `T_dwell` (3.10) |
-| SC4 Interrupted actions | `EVENT_*`, `STATE_CHANGE`, token and recovery records from T28 and T33; `EVENT_ACCEPTED` HIT / STAGGERED and `STATE_CHANGE` Attack > WaitCircle `attack_interrupted` (event STAGGERED) (T27); `DEATH`, `EVENT_POSTED` DIED and `STATE_CHANGE` > Dead (invalid targets, T24, T27); since T35 `INVALID_TARGET` and `RETARGET` (how fast and how an NPC dropped a dead, gone or unreachable target, `took`; 3.14). Since T31 (3 Dec 2026) a hit no longer interrupts an attacking NPC (`EVENT_CLEARED` `committed`); interruptions of attacks now come from death, a dead target or the lease watchdog. Since T33 (8 Dec 2026) a stagger hit interrupts an attack (the signed proposal's "death or stagger"): `RECOVERY_START` and `RECOVERY_END` give the interrupted action and the recovery time (`took`) (3.11). Since 8 Dec 2026 (T31) events that arrive during an attack are `EVENT_QUEUED` `rule=commitment`, followed by `EVENT_ACCEPTED` or `EVENT_EXPIRED` (3.9) |
-| SC5 Group coordination | `TOKEN_GRANTED` / `TOKEN_DENIED` / `TOKEN_RELEASED` / `TOKEN_EXPIRED` (T28): `holders` never above `max`, `waited` for the fairness limit, NPCs denied but never granted; `STATE_CHANGE` > Attack only after `TOKEN_GRANTED`; since 3 Dec 2026 also `TOKEN_RENEWED` (hold length), `prio` and `ENGAGED`/`ENGAGE_END` (engaged NPC first), `QUEUE_POS` (queue order) and `hits`/`burst` (attacks per token) |
-| All | `RUN_START`/`RUN_END` (a file without `RUN_END` is an incomplete run; T80 decides whether it is invalid), `PARAMS` (shows which parameter values a run used) |
+Rule for later changes: a condition of the oracle may only read rows that every version (Baseline, Naive, Full) writes (`scoring_oracle.md` 1.1). Rows written only by the arbitration and recovery layer (`EVENT_*`, `RECOVERY_*`, `RETARGET`, `QUEUE_POS`, `ENGAGED`) are used for explanation and metrics only.
+
+Planned fields (not in the logger yet; each gets its row in section 3 when it is built):
+
+| # | Field | Needed by | Task |
+|---|---|---|---|
+| E1 | New record `SCENARIO`: a `setup` row right after `RUN_START` (`subjects=`, `n=`, seeded values) and one row per harness action (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) | run validity, all scenarios | T37, T38, T39, T54 to T57 |
+| E2 | `RUN_END reason=complete\|timeout\|aborted` (harness level) | run validity | T37 |
+| E3 | `NOTE lkl_reached;dist=<cm>;after=<s>` once per Search | SC1 | T39 |
+| E4 | `SCENARIO goal_reached` from the destination volume | SC2 | T54 |
+| E5 | New record `TARGET_SET`: npc_id, role, target_id, detail `inst=<object name>;why=<reason>`, whenever the NPC's target changes, in every version | SC4 | T56 |
+| E6 | Seeded randomness (Search jitter of T30 and any other random choice) | SC1, NF4 | T37 |
+| E7 | Baseline writes the same rows (`scoring_oracle.md` section 7) | all | T53 |
+| E8 | `check_ailog.py` labels each error `format` or `behaviour` | run validity | T41 |
+
+Rows the scenarios read today (unchanged from the T21 to T36 notes): SC1 `PERCEPTION`, `STATE_INIT`, `STATE_CHANGE`; SC2 `STUCK`, `STUCK_END`; SC3 `STATE_CHANGE` (`event`, `priority`); SC4 `STATE_CHANGE`, `TOKEN_*`, `DAMAGE`, `DEATH`; SC5 `TOKEN_*`, `STATE_CHANGE`; all `RUN_START`, `RUN_END`, `PARAMS`, `ILLEGAL_TRANSITION`. A file without `RUN_END` is excluded (validity rule V1).
