@@ -1,0 +1,7 @@
+---,Map,RunTimeout,Notes
+TEST,L_HarnessTest,45.0,"T37 harness test map. Test value only, not an evaluation limit."
+SC1,L_Scn1_DetectLoss,0.0,"Map in T39. RunTimeout 0 = not set: set in T39, frozen in T76. The controller refuses a run with 0."
+SC2,None,0.0,"T54. Map and RunTimeout not set."
+SC3,None,0.0,"T55. Map and RunTimeout not set."
+SC4,None,0.0,"T56. Map and RunTimeout not set."
+SC5,None,0.0,"T57. Map and RunTimeout not set."

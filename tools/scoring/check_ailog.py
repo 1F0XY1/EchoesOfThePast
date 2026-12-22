@@ -245,6 +245,22 @@ ignored sightings by why. Codes written by T35: STATE_CHANGE reason=retarget and
 reason=target_invalid, EVENT_CLEARED reason=retargeted, no_target, target_valid and
 target_invalid, NOTE ignored_invalid, TOKEN_RELEASED reason=target_invalid and
 target_gone, burst end=target_gone.
+
+Run-controller checks (T37, ai_log_format.md 3.15; oracle V1, V3, V5, V7), every file:
+- one scenario (SC1 to SC5, STRESS, DEV, TEST) and one seed per file, matching the
+  file name; DEV runs have seed 0, harness runs (scenario not DEV) do not;
+- harness RUN_END reason is complete, timeout or aborted (aborted: INFO, excluded
+  by V7); a NOTE run_error is followed by RUN_END reason=aborted;
+- a harness run has exactly one SCENARIO setup row (unless it was aborted by a
+  run_error first), before any other SCENARIO row and before the PARAMS rows of
+  the NPCs it places; it has the keys map, seedset, seedidx, batch, run, timeout,
+  subjects, n; n equals the number of spawn.<id>=x|y|z|yaw keys; every subject has
+  a spawn key;
+- every SCENARIO mark of a planned kind has planned= equal to t.<kind> of the
+  setup row and does not come before it; a planned kind without a mark is a
+  WARNING (V5) unless the run ended before its planned time (INFO);
+- PARAMS stream= (T37 sitting 4): all PARAMS rows or none have it; it equals
+  seed x 1000 + 100/200/300 (D/A/C) + the id digits. None in a harness run: WARNING.
 """
 import argparse
 import csv
@@ -263,7 +279,7 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
            "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS",
            "ALARM_RAISED", "SHOUT", "RECOVERY_START", "RECOVERY_END",
-           "STUCK", "STUCK_END", "INVALID_TARGET", "RETARGET"}
+           "STUCK", "STUCK_END", "INVALID_TARGET", "RETARGET", "SCENARIO"}
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
@@ -278,6 +294,13 @@ FLAG_KEYS = {"arb": "UseArbiter", "commit": "UseCommitment", "dwell": "UseDwell"
 # off), NOTE baseline_stub (scripted tree not built yet), NOTE version_error (no
 # DT_AIVersions row for the chosen version).
 T36_NOTES = ("recovery_off", "baseline_stub", "version_error")
+# T37: scenario names (T21 plus TEST, the harness test map), harness RUN_END reasons
+# (oracle E2, V7), seed sets, and the keys every SCENARIO setup row has.
+SCENARIOS = {"SC1", "SC2", "SC3", "SC4", "SC5", "STRESS", "DEV", "TEST"}
+RUN_END_REASONS = ("complete", "timeout", "aborted")
+SEED_SETS = ("Eval", "Pilot", "Manual", "DEV")
+SETUP_KEYS = ("map", "seedset", "seedidx", "batch", "run", "timeout", "subjects", "n")
+STREAM_ROLE = {"D": 100, "A": 200, "C": 300}  # T37 sitting 4: GetNPCStreamSeed
 
 
 def table_names(path, columns):
@@ -393,6 +416,171 @@ def version_checks(path, rows, vtable, errors, warnings, counts):
                         f"(the scripted tree is not built; NPCs ran the decision tree)")
     counts["notes"].append(f"version: {v}, {flag_text(flags)}")
     return v, flags
+
+
+def stream_seed(seed, npc):
+    """T37: the per-NPC stream seed of GetNPCStreamSeed: run seed x 1000 + role
+    number (D 100, A 200, C 300, other 900) + the digits of the id."""
+    try:
+        digits = int(npc[1:])
+    except ValueError:
+        return None
+    return seed * 1000 + STREAM_ROLE.get(npc[:1], 900) + digits
+
+
+def harness_checks(path, rows, errors, warnings, counts):
+    """T37 run-controller checks (ai_log_format.md 3.15; oracle V1, V3, V5, V7).
+    Scenario and seed columns, harness RUN_END reasons, NOTE run_error, the SCENARIO
+    setup row and its marks, PARAMS stream=. A DEV file without SCENARIO rows is
+    judged as before."""
+    scen = {r["scenario"] for r in rows}
+    seeds = {r["seed"] for r in rows}
+    sc, sd = rows[0]["scenario"], rows[0]["seed"]
+    if len(scen) != 1:
+        errors.append(f"more than one scenario in the file: {sorted(scen)}")
+    if sc not in SCENARIOS:
+        errors.append(f"line 2: scenario {sc!r} is not one of {', '.join(sorted(SCENARIOS))}")
+    if len(seeds) != 1:
+        errors.append(f"more than one seed in the file: {sorted(seeds)}")
+    try:
+        seed = int(sd)
+    except ValueError:
+        errors.append(f"line 2: seed {sd!r} is not a whole number")
+        seed = None
+    parts = os.path.basename(path).split("_")
+    if parts and parts[0] != sc:
+        errors.append(f"file name says scenario {parts[0]!r}, the scenario column says {sc!r}")
+    if len(parts) > 2 and parts[2] != f"seed{sd}":
+        errors.append(f"file name says {parts[2]!r}, the seed column says {sd!r}")
+    harness = sc != "DEV"
+    if sc == "DEV" and seed not in (None, 0):
+        errors.append(f"line 2: DEV run with seed {seed} (DEV runs have seed 0)")
+    if harness and seed == 0:
+        errors.append("line 2: harness run with seed 0 (seed 0 is for DEV runs)")
+
+    # RUN_END reason (E2, V7) and NOTE run_error
+    end = rows[-1] if rows[-1]["record"] == "RUN_END" else None
+    end_d = parse_detail(end["detail"] or "") if end else {}
+    reason = end_d.get("reason")
+    if harness and end is not None:
+        if reason not in RUN_END_REASONS:
+            errors.append(f"line {len(rows) + 1}: harness RUN_END reason={reason!r}, expected "
+                          f"one of {', '.join(RUN_END_REASONS)}")
+        elif reason == "aborted":
+            counts["notes"].append(f"run: aborted (why={end_d.get('why', '')!r}); excluded by V7")
+        else:
+            counts["notes"].append(f"run: {reason}")
+    run_errors = [(i, r) for i, r in enumerate(rows, start=2)
+                  if r["record"] == "NOTE" and "run_error" in parse_detail(r["detail"] or "")]
+    for i, r in run_errors:
+        if reason != "aborted":
+            errors.append(f"line {i}: NOTE run_error ({r['detail']}) but the run does not end "
+                          f"RUN_END reason=aborted")
+        counts["notes"].append(f"run: run_error at line {i}: {r['detail']}")
+
+    # SCENARIO setup row (E1) and marks (V5)
+    scen_rows = [(i, r) for i, r in enumerate(rows, start=2) if r["record"] == "SCENARIO"]
+    setups = [(i, r) for i, r in scen_rows if (r["detail"] or "").split(";")[0] == "setup"]
+    if harness and not setups and not run_errors and end is not None:
+        errors.append("harness run without a SCENARIO setup row")
+    if len(setups) > 1:
+        errors.append(f"{len(setups)} SCENARIO setup rows (lines "
+                      f"{', '.join(str(i) for i, _ in setups)}); expected one")
+    if scen_rows and setups and scen_rows[0][0] != setups[0][0]:
+        errors.append(f"line {scen_rows[0][0]}: SCENARIO {scen_rows[0][1]['detail']!r} before the "
+                      f"setup row (line {setups[0][0]})")
+    if scen_rows and not setups:
+        errors.append(f"line {scen_rows[0][0]}: SCENARIO marks without a setup row")
+    planned = {}
+    setup_t, setup_line = None, None
+    if setups:
+        setup_line, sr = setups[0]
+        setup_t = float(sr["time_s"])
+        d = parse_detail(sr["detail"] or "")
+        missing = [k for k in SETUP_KEYS if k not in d]
+        if missing:
+            errors.append(f"line {setup_line}: SCENARIO setup is missing keys {missing}")
+        if d.get("seedset") not in SEED_SETS:
+            errors.append(f"line {setup_line}: seedset={d.get('seedset')!r}, expected one of "
+                          f"{', '.join(SEED_SETS)}")
+        elif (d["seedset"] == "DEV") != (sc == "DEV"):
+            errors.append(f"line {setup_line}: seedset={d['seedset']} in a {sc} run")
+        spawn = {k[len("spawn."):]: v for k, v in d.items() if k.startswith("spawn.")}
+        for npc, v in spawn.items():
+            vals = v.split("|")
+            if len(vals) != 4 or not all(x.lstrip("-").replace(".", "", 1).isdigit() for x in vals):
+                errors.append(f"line {setup_line}: spawn.{npc}={v!r}, expected x|y|z|yaw numbers")
+        try:
+            n = int(d.get("n", ""))
+            if n != len(spawn):
+                errors.append(f"line {setup_line}: n={n} but {len(spawn)} spawn. keys")
+        except ValueError:
+            errors.append(f"line {setup_line}: n={d.get('n')!r} is not a whole number")
+        subjects = [x for x in d.get("subjects", "").split("|") if x]
+        for npc in subjects:
+            if npc not in spawn:
+                errors.append(f"line {setup_line}: subject {npc} has no spawn.{npc} key")
+        for i, r in enumerate(rows, start=2):
+            if r["record"] == "PARAMS" and r["npc_id"] in spawn and i < setup_line:
+                errors.append(f"line {i}: PARAMS for {r['npc_id']} before the SCENARIO setup row "
+                              f"(Auto Possess AI not Disabled?)")
+        try:
+            float(d.get("timeout", ""))
+        except ValueError:
+            errors.append(f"line {setup_line}: timeout={d.get('timeout')!r} is not a number")
+        for k, v in d.items():
+            if k.startswith("t."):
+                try:
+                    planned[k[2:]] = float(v)
+                except ValueError:
+                    errors.append(f"line {setup_line}: {k}={v!r} is not a number")
+        counts["notes"].append(f"setup: subjects={'|'.join(subjects)}, n={d.get('n')}, "
+                               f"seedset={d.get('seedset')}, run={d.get('run')}, "
+                               f"{len(planned)} planned events")
+    marked = {}
+    for i, r in scen_rows:
+        kind = (r["detail"] or "").split(";")[0]
+        if kind == "setup" or setup_t is None:
+            continue
+        marked.setdefault(kind, []).append(i)
+        md = parse_detail(r["detail"] or "")
+        if kind in planned:
+            try:
+                pv = float(md.get("planned", ""))
+                if abs(pv - planned[kind]) > 0.006:
+                    errors.append(f"line {i}: SCENARIO {kind} planned={pv:g}, the setup row says "
+                                  f"t.{kind}={planned[kind]:g}")
+            except ValueError:
+                errors.append(f"line {i}: SCENARIO {kind} has no numeric planned=")
+            if float(r["time_s"]) - setup_t < planned[kind] - 0.05:
+                warnings.append(f"line {i}: SCENARIO {kind} at {float(r['time_s']) - setup_t:.2f} s "
+                                f"after setup, before its planned time {planned[kind]:g} s")
+    end_rel = float(end["time_s"]) - setup_t if (end is not None and setup_t is not None) else None
+    for kind, tk in sorted(planned.items(), key=lambda x: x[1]):
+        if kind in marked:
+            continue
+        if end_rel is not None and end_rel < tk + 0.05:
+            counts["notes"].append(f"setup: {kind} (planned {tk:g} s) not reached, the run ended "
+                                   f"at {end_rel:.2f} s")
+        else:
+            warnings.append(f"V5: planned event {kind} (t.{kind}={tk:g}) has no SCENARIO mark")
+
+    # PARAMS stream= (T37 sitting 4, oracle E6)
+    prm = [(i, r) for i, r in enumerate(rows, start=2) if r["record"] == "PARAMS" and r["npc_id"]]
+    with_stream = [(i, r) for i, r in prm if "stream" in parse_detail(r["detail"] or "")]
+    if prm and not with_stream:
+        if harness:
+            warnings.append("PARAMS rows have no stream= (AI randomness not seeded; build before "
+                            "T37 sitting 4)")
+    else:
+        for i, r in prm:
+            v = parse_detail(r["detail"] or "").get("stream")
+            want = stream_seed(seed, r["npc_id"]) if seed is not None else None
+            if v is None:
+                errors.append(f"line {i}: PARAMS for {r['npc_id']} has no stream= (other NPCs have it)")
+            elif want is not None and v != str(want):
+                errors.append(f"line {i}: PARAMS for {r['npc_id']} stream={v}, expected {want} "
+                              f"(seed x 1000 + role number + id digits)")
 
 
 def parse_detail(detail):
@@ -689,6 +877,7 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtabl
             elif (frm, to) in allowed:
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
     version, flags = version_checks(path, rows, vtable, errors, warnings, counts)
+    harness_checks(path, rows, errors, warnings, counts)
     # T36 layer gating: a rule of a layer whose flag is off in RUN_START is not an
     # error; it is reported as an INFO line "<version>: ..." instead. Logs from
     # before T36 (flags None) are judged with every layer on.
@@ -797,8 +986,12 @@ def token_checks(rows, errors, warnings, counts, tol):
         if not npc and not (rec == "TOKEN_EXPIRED" and reason == "holder_dead"):
             errors.append(f"{where}: {rec} without npc_id (allowed only for TOKEN_EXPIRED "
                           f"reason=holder_dead)")
-        if npc in died and not (rec == "TOKEN_RELEASED" and reason == "dead"
-                                and abs(t - died[npc]) <= tol):
+        # T36: with leases=off a dead holder keeps its token until the target goes
+        # (level reload, player replaced) or dies; that release is then correct.
+        kept = (rec == "TOKEN_RELEASED" and detail["leases"] == "off"
+                and reason in ("target_gone", "target_dead"))
+        if npc in died and not kept and not (rec == "TOKEN_RELEASED" and reason == "dead"
+                                             and abs(t - died[npc]) <= tol):
             errors.append(f"{where}: {rec} for {npc} after its DEATH")
         if rec == "TOKEN_GRANTED" and tgt in died:
             errors.append(f"{where}: TOKEN_GRANTED on target {tgt} after its DEATH")

@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-14 (T36): with `leases=off`, `TOKEN_RELEASED` `target_gone` or `target_dead` for a dead holder is no longer an error (3.5): the token it kept is released when the target goes, for example when key P reloads the level. No new record, key or code.
 - 2026-12-14: scoring definitions (T40): section 4 now points to `docs/eval/scoring_oracle.md` and lists the planned fields E1 to E8 (record `SCENARIO`, `RUN_END` harness reasons, `NOTE lkl_reached`, record `TARGET_SET`, seeded randomness, Baseline rows, checker error labels). No record, key or check changed in the logger or in `check_ailog.py`.
 - 2026-12-13 (T35 fix): new reason codes `target_dead`, `target_unreachable` (and `target_gone`) on Attack > WaitCircle and `TOKEN_RELEASED` from the target watchdog (walk-in ended); `ENGAGE_END reason=target_gone`; `EVENT_POSTED` TARGET_INVALID for a gone target has an empty target_id and the old id in the detail key `tgt` (3.1); `EVENT_EXPIRED` `why=source_gone` (a queued ENEMY_SEEN whose source was destroyed); `GetNPCId` writes `None` for a destroyed actor; checker changes in 3.3, 3.5 and 3.7. Logs up to `DEV_*_20261213-175420` were written before some or all of these fixes.
 - 2026-12-13: target watchdog (T35): records `INVALID_TARGET` and `RETARGET` (section 3); keys `why`, `inst`, `for`, `from` (3.1); codes `retarget`, `target_invalid`, `ignored_invalid`, `retargeted`, `no_target`, `target_valid`, `target_gone` and burst `end=target_gone` (3.2); target checks (3.14); `tgtwd` gating (3.13); a TARGET_INVALID change at the end of an attack is not held to `T_dwell` (3.10); SC2 and SC4 rows (section 4). New `PARAMS` key `T_unreach`. DEV logs `DEV_*_20261213-1705*` to `-1707*` are from the first T35 build (an attack swing could still start on a destroyed player, fixed the same day).
@@ -297,7 +298,7 @@ As implemented in `tools/scoring/check_ailog.py` since T29 Sitting 1 (2 Dec 2026
 | Attack > WaitCircle `target_dead`, `target_gone` or `target_unreachable` (T35 fix) is accepted like `attack_done` | - |
 | Every Attack > WaitCircle comes right after (same time_s) a `TOKEN_RELEASED` for that NPC with `attack_done` or `attack_interrupted`, unless its token was already taken away during the swing | error |
 | With `leases=on`: an NPC's `DEATH` while holding a token is followed at the same time_s by `TOKEN_RELEASED` `reason=dead` | error |
-| No `TOKEN_*` row for an NPC after its `DEATH` (except that release); no `TOKEN_GRANTED` for a target after the target's `DEATH` | error |
+| No `TOKEN_*` row for an NPC after its `DEATH` (except that release, and with `leases=off` a `TOKEN_RELEASED` `target_gone` or `target_dead`: a dead holder keeps its token until the target goes or dies, T36); no `TOKEN_GRANTED` for a target after the target's `DEATH` | error |
 | Stale tokens (SC4 "0 stale tokens"): with `leases=on`, a `TOKEN_DENIED` on a target while one of its leases is older than `lease` (+ `--tol`) | error |
 | Fairness: the largest `waited` per file, and NPCs denied but never granted afterwards | INFO only (`FairnessLimit` is not set until T40) |
 
