@@ -6,7 +6,8 @@
 **Limits:** `docs/eval/scoring_limits.csv`. Every limit is named there. Values are empty until Bekhan sets them.
 
 Change log (newest first):
-- 2026-12-14: first version (T40). Picks of 14 Dec: Bekhan's go-ahead "Do the task following the requirements step by step", given with the recommended answers to the nine questions of the T40 plan. Questions 1 to 3 are conflicts between documents. They are written below as the **recommended reading, provisional, waiting for Bekhan's confirmation** (section 8).
+- 2026-12-22 (T37): conflict C3 decided (the Search jitter stays and is drawn from the run seed; pick of 14 Dec 2026, as given in the T37 brief); E2, E6 and the record and setup row of E1 are built (sections 10 and 11); field `PARAMS stream` added (section 10). No condition, target or limit value changed.
+- 2026-12-14: first version (T40). Picks of 14 Dec: Bekhan's go-ahead "Do the task following the requirements step by step", given with the recommended answers to the nine questions of the T40 plan. Questions 1 to 3 are conflicts between documents. They are written below as the **recommended reading, provisional, waiting for Bekhan's confirmation** (section 8; C3 decided on 22 Dec, see above).
 
 No result is in this file. Every result table stays empty until it is filled from recorded logs.
 
@@ -30,7 +31,7 @@ No result is in this file. Every result table stays empty until it is filled fro
 | `TOKEN_GRANTED`, `TOKEN_DENIED`, `TOKEN_RELEASED`, `TOKEN_EXPIRED`, `TOKEN_RENEWED` | Attack tokens are shared ("the same ... attack tokens", proposal p. 18). Baseline: see section 7 |
 | `STUCK`, `STUCK_END` | The stuck watchdog detects and logs in every version; with recovery off it writes `action=none` |
 | `INVALID_TARGET` | The target watchdog detects in every version; with it off it writes `action=none` |
-| `SCENARIO` (planned, E1) | Written by the harness, not by the AI |
+| `SCENARIO` (record and setup row built in T37; the scenarios' marks are planned, E1) | Written by the harness, not by the AI |
 | `TARGET_SET` (planned, E5) | To be written by the shared controller in every version |
 | `NOTE lkl_reached` (planned, E3) | To be written by the shared Search code in every version |
 
@@ -107,7 +108,7 @@ Text in quotes is the proposal's (p. 18). Targets are the proposal's **provision
 | 1.1 | **Reaction.** t0 = the subject's first `PERCEPTION SIGHT_GAINED` with `target_id=Player` after `show`. t1 = its first `STATE_CHANGE` to Chase after t0. Correct if t1 exists and t1 − t0 ≤ `ReactionLimit` | `PERCEPTION`, `STATE_CHANGE`, `SCENARIO` |
 | 1.2 | **Loss.** tL = the subject's last `PERCEPTION SIGHT_LOST` (target `Player`) after `hide`. tS = its next `STATE_CHANGE` Chase > Search. Correct if `T_lose` − `Tol` ≤ tS − tL ≤ `T_lose` + `LoseTol` | `PERCEPTION`, `STATE_CHANGE`, `PARAMS` |
 | 1.3 | **Last known location.** During that Search the subject writes `NOTE lkl_reached` (it came within `LKLRadius` of the last known location) | `NOTE lkl_reached` (planned, E3) |
-| 1.4 | **Return.** tP = the subject's `STATE_CHANGE` Search > home state with reason `search_timeout`. Correct if `T_search` − `Tol` ≤ tP − tS ≤ `T_search` + `SearchJitter` + `Tol` (provisional, conflict C3) | `STATE_CHANGE`, `PARAMS` |
+| 1.4 | **Return.** tP = the subject's `STATE_CHANGE` Search > home state with reason `search_timeout`. Correct if `T_search` − `Tol` ≤ tP − tS ≤ `T_search` + `SearchJitter` + `Tol` (C3, decided) | `STATE_CHANGE`, `PARAMS` |
 | 1.5 | **No oscillation** (3.1) between `RUN_START` and tP | `STATE_INIT`, `STATE_CHANGE`, `PARAMS` |
 
 "0 stuck" = G2 (no permanent stuck state; provisional, conflict C2). Stuck incidents that recover are a metric.
@@ -202,7 +203,7 @@ The proposal (p. 18) lists: decision correctness, incorrect transitions, oscilla
 
 Per scenario and version: success rate over valid runs with a 95 % Wilson interval. Full against Naive and Full against Baseline: McNemar's test on the seed pairs in which both runs are valid; differences in proportions as effect sizes (proposal p. 18). Primary criterion: Full significantly better than Naive (p < 0.05) in at least four of the five scenarios, and not worse than Baseline in any.
 
-Seeds (Q8): the 30 evaluation seeds are the same for every version. The pilot runs (T42) use seeds that are **not** among the 30 evaluation seeds, so tuning never sees the test seeds. T37 writes both seed lists into its run plan.
+Seeds (Q8): the 30 evaluation seeds are the same for every version. The pilot runs (T42) use seeds that are **not** among the 30 evaluation seeds, so tuning never sees the test seeds. Both seed lists are in `docs/eval/run_plan.md` and `DT_Seeds` (T37).
 
 ---
 
@@ -213,13 +214,13 @@ Seeds (Q8): the 30 evaluation seeds are the same for every version. The pilot ru
 
 ---
 
-## 8. Conflicts between documents (open, provisional readings above)
+## 8. Conflicts between documents (C1 and C2 open, provisional readings above; C3 decided)
 
 | ID | Conflict | Provisional reading used here | To decide |
 |---|---|---|---|
 | C1 | **Hit during an attack.** The proposal's priority table: priority 1 "death, stagger or hit reaction" "always pre-empts"; `DT_EventPriority.csv` has HIT `CanBreakCommitment=True`. The proposal's commitment text and the build (T31, T33): only death or stagger interrupts a swing; a normal HIT is cleared `committed`. Also open in `ai_spec.md` section 6 since 8 Dec | 4.1 and 4.2: STAGGERED and DIED may break the window, HIT may not. If confirmed, `DT_EventPriority` HIT `CanBreakCommitment` should be set to False in a later editor task so the table matches | Bekhan, before T41 |
 | C2 | **"Never stuck longer than T_stuck" (SC2) and "0 stuck" (SC1, SC2)** against the staged watchdog (T34), whose stages 2 and 3 each come another `T_stuck` later; NF2 speaks of "permanent" stuck states | 2.2: never longer than `T_stuck` (+ `StuckTol`) without progress **or** a new recovery step; "0 stuck" = G2, no permanent stuck state | Bekhan, before T41 |
-| C3 | **Search timing.** The proposal: "Patrol after T_search". Build since T30: `T_search` plus a random 0 to 2 s, and that random part is not drawn from the run seed yet (NF4) | 1.4: accept `T_search` to `T_search` + `SearchJitter` (the build's upper bound) + `Tol`; T37 draws the jitter from the run seed (E6) | Bekhan, before T37 |
+| C3 | **Search timing.** The proposal: "Patrol after T_search". Build since T30: `T_search` plus a random 0 to 2 s | 1.4: accept `T_search` to `T_search` + `SearchJitter` + `Tol`. `SearchJitter` is the build's upper bound, 2 s; Bekhan writes it into `scoring_limits.csv` | **Decided:** the jitter stays and is drawn from the run seed through the NPC's stream (built in T37, E6) |
 
 ---
 
@@ -267,13 +268,14 @@ Machine-readable list for `tools/scoring/check_oracle_fields.py`. One field per 
 RUN_START | - | V1, V3 |
 RUN_START | arb | V3 |
 RUN_END | - | V1, V7 |
-RUN_END | reason=complete | V7 | E2 (T37)
+RUN_END | reason=complete | V7 |
 PARAMS | T_lose | 1.2 |
 PARAMS | T_search | 1.4 |
 PARAMS | T_dwell | 3.1 oscillation |
 PARAMS | T_stuck | 2.2 |
 PARAMS | T_lease | 3.1 stale token |
 PARAMS | MaxAttackers | 5.1 |
+PARAMS | stream | NF4 |
 STATE_INIT | init_patrol | 3.1 home state |
 STATE_CHANGE | - | 1.1 to 5.2 |
 STATE_CHANGE | search_timeout | 1.4 |
@@ -297,8 +299,8 @@ STUCK | action | 2.2, G2 |
 STUCK | stage | 2.2 |
 STUCK_END | reason | 2.1, G2 |
 INVALID_TARGET | action | metric |
-SCENARIO | setup | V5 | E1 (T37)
-SCENARIO | subjects | who is scored (2.2) | E1 (T37)
+SCENARIO | setup | V5 |
+SCENARIO | subjects | who is scored (2.2) |
 SCENARIO | show | 1.1 | E1 (T38)
 SCENARIO | hide | 1.2, V6 | E1 (T38)
 SCENARIO | block | 2.1 | E1 (T54)
@@ -316,13 +318,15 @@ TARGET_SET | inst | 4.4 | E5 (T56)
 
 ## 11. Planned log fields
 
+Built so far (T37, 22 Dec 2026): E2, E6, and the record and setup row of E1. As built they are described in `ai_log_format.md` section 3.
+
 | # | Field | Needed by | Task | Kind of work |
 |---|---|---|---|---|
-| E1 | New record `SCENARIO` (added at the end of `E_LogRecord`): one `setup` row right after `RUN_START` (`subjects=`, `n=`, and the seeded values: spawn zones, stimulus times and order, obstacle id, interrupt kind), and one row per harness action (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) at the moment it happens | V5, all scenarios | T37 (record and `setup`), T38 (stand-in marks), T39, T54 to T57 (map marks) | editor; doc; `RECORDS` in the checker |
-| E2 | `RUN_END reason=complete\|timeout\|aborted` (harness level; only the oracle says "correct") (Q9) | V7 | T37 | editor |
+| E1 | **Record and `setup` row built (T37); scenario marks planned.** New record `SCENARIO` (added at the end of `E_LogRecord`): one `setup` row after `RUN_START` (`subjects=`, `n=`, and the seeded values: spawn places and event times; obstacle id and interrupt kind come with their maps), and one row per harness action (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) at the moment it happens | V5, all scenarios | T37 (record and `setup`), T38 (stand-in marks), T39, T54 to T57 (map marks) | editor; doc; `RECORDS` in the checker |
+| E2 | **Built (T37).** `RUN_END reason=complete\|timeout\|aborted` (harness level; only the oracle says "correct") (Q9) | V7 | T37 | editor |
 | E3 | `NOTE lkl_reached;dist=<cm>;after=<s>`, once per Search, when the NPC first comes within `LKLRadius` of the last known location | 1.3 | T39 | editor |
 | E4 | `SCENARIO goal_reached` from the destination volume. Optional: a row for a successful NavMesh replan, only if replan latency is wanted as a number | 2.1 | T54 | editor |
 | E5 | New record `TARGET_SET`: npc_id, role, target_id; detail `inst=<object name>;why=<reason>`; written whenever the NPC's target changes, in every version | 4.4, 4.5, recovery time | T56 (or before T42 if SC4 is piloted) | editor; doc; checker |
-| E6 | Seeded randomness: the Search jitter (T30) and any other random choice drawn from the run seed | 1.4, NF4 | T37 | editor |
+| E6 | **Built (T37).** Seeded randomness: the Search jitter (T30) and any other random choice drawn from the run seed | 1.4, NF4 | T37 | editor |
 | E7 | Baseline writes the rows of section 7 | all (Baseline) | T53 | editor |
 | E8 | `check_ailog.py` labels each error `format` or `behaviour` | V2 | T41 | Python |

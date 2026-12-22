@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-22 (T37): run controller. New record `SCENARIO` (setup row and event marks, section 3); harness `RUN_END reason=complete|timeout|aborted` with `why=`; `NOTE run_error` (section 3); scenario `TEST` (section 2); `PARAMS` key `stream`; batch manifest `BATCH_<batch id>.txt` (section 1); run-controller checks and `check_repeat.py` (3.15); the random part of the Search time is drawn from the NPC's seeded stream (3.2); E1 (record and setup row), E2 and E6 are built (section 4). DEV files change only by the `stream` key.
 - 2026-12-14 (T36): with `leases=off`, `TOKEN_RELEASED` `target_gone` or `target_dead` for a dead holder is no longer an error (3.5): the token it kept is released when the target goes, for example when key P reloads the level. No new record, key or code.
 - 2026-12-14: scoring definitions (T40): section 4 now points to `docs/eval/scoring_oracle.md` and lists the planned fields E1 to E8 (record `SCENARIO`, `RUN_END` harness reasons, `NOTE lkl_reached`, record `TARGET_SET`, seeded randomness, Baseline rows, checker error labels). No record, key or check changed in the logger or in `check_ailog.py`.
 - 2026-12-13 (T35 fix): new reason codes `target_dead`, `target_unreachable` (and `target_gone`) on Attack > WaitCircle and `TOKEN_RELEASED` from the target watchdog (walk-in ended); `ENGAGE_END reason=target_gone`; `EVENT_POSTED` TARGET_INVALID for a gone target has an empty target_id and the old id in the detail key `tgt` (3.1); `EVENT_EXPIRED` `why=source_gone` (a queued ENEMY_SEEN whose source was destroyed); `GetNPCId` writes `None` for a destroyed actor; checker changes in 3.3, 3.5 and 3.7. Logs up to `DEV_*_20261213-175420` were written before some or all of these fixes.
@@ -35,6 +36,7 @@ Change log (newest first):
 - The logger never overwrites a file: creating a file that exists fails loudly.
 - Plain text, UTF-8 without BOM, comma separator, `.` as decimal point (independent of the Windows region setting), one header line, one row per record.
 - Raw logs are never edited, cleaned or overwritten. Evaluation logs are copied unchanged into `logs/<version>/` in the repo (`logs/baseline`, `logs/naive`, `logs/full`, `logs/pilot`, `logs/scaling`). Analysis scripts read them and write results to new files in `results/`.
+- Batch manifest (T37): `Saved/AILogs/BATCH_<batch id>.txt`, one per `StartBatch`, written once, before the first run. `<batch id>` is the start time (`yyyymmdd-HHMMSS`). It is a CSV with the header `batch_id,run,scenario,version,seed_set,seed_index,seed,map` and one line per planned run; `.txt` keeps it apart from the run logs. Copy it unchanged into `logs/` with the logs of its batch. How to run a batch: `docs/eval/run_plan.md`.
 
 ## 2. Columns
 
@@ -45,9 +47,9 @@ Scripts read columns **by header name**, never by position, so a column can be a
 | `time_s` | float | Game time in seconds since the level started (**Get Game Time in Seconds**; stops when paused) |
 | `seq` | int | Row number within the run, from 0, no gaps. Orders rows written in the same frame |
 | `run_id` | text | Same on every row of a file (see section 1) |
-| `scenario` | text | `SC1` to `SC5` for the five evaluation scenarios, `STRESS` for the scaling map, `DEV` for development play |
+| `scenario` | text | `SC1` to `SC5` for the five evaluation scenarios, `STRESS` for the scaling map, `TEST` for the harness test map (T37, never evaluated), `DEV` for development play. Every value except `DEV` is a harness run |
 | `version` | text | `Baseline`, `Naive` or `Full`: `AIVersion` (`E_AIVersion`) on the game instance, logged by name. Since T36 it is kept for the whole run (`RunVersion`, set at `RUN_START`), so a switch with key P shows only in the next file |
-| `seed` | int | Seed of the run; `0` in DEV |
+| `seed` | int | Seed of the run; `0` in DEV. A harness run never has seed 0 (the controller aborts it, `seed_zero`) |
 | `record` | text | What kind of row this is: an `E_LogRecord` name (section 3) |
 | `npc_id` | text | `GetNPCId` of the NPC (for example `D01`); empty for run rows |
 | `role` | text | `E_AIRole` name; empty for run rows |
@@ -67,10 +69,10 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | Record | Written by | Columns filled |
 |---|---|---|
 | `RUN_START` | Logger, first row of every file | detail: `map=...;schema=1`; since T36 followed by the version flags `arb=on\|off;commit=..;dwell=..;recov=..;stuck=..;leases=..;engprio=..;tgtwd=..;scripted=..` from the `DT_AIVersions` row (3.13) |
-| `RUN_END` | Logger, last row | detail: `reason=...` (`End Play in Editor` when PIE stops; `LEVEL_END` not seen yet; T37 adds `SUCCESS`, `FAIL`, `TIMEOUT`) |
-| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...`; since T36 followed by `version=<name>` and the same flags as `RUN_START` |
+| `RUN_END` | Logger, last row | detail: `reason=...`. DEV: `End Play in Editor` when PIE stops (`LEVEL_END` not seen yet). Harness runs (T37, `FinishRun`): `reason=complete\|timeout\|aborted`, with `;why=<text>` after `aborted`. `complete`: the scenario called `CompleteRun`; `timeout`: `RunTimeout` was reached; `aborted`: a run error (see `NOTE`), or the game was closed during the run (`why=Quit`). These are harness results: only the oracle says whether the AI behaved correctly |
+| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...`; since T36 followed by `version=<name>` and the same flags as `RUN_START`; since T37 the last key is `stream=<n>`, the seed of the NPC's own random stream: run seed x 1000 + role number (id starting with D 100, A 200, C 300, other 900) + the digits of the id, for example 101101 for D01 with seed 101 |
 | `PERCEPTION` | Perception handler (T16, wired in T21) | npc_id, role, target_id, detail: `SIGHT_GAINED`, `SIGHT_LOST` or `HEARD;tag=...` |
-| `NOTE` | Test keys, `BPC_AttackTokens` Begin Play (T28) and `CheckFallBackCondition` (T29: `fallback_due;...`, at most once per WaitCircle stay) | npc_id, target_id (fall-back condition), detail |
+| `NOTE` | Test keys, `BPC_AttackTokens` Begin Play (T28) and `CheckFallBackCondition` (T29: `fallback_due;...`, at most once per WaitCircle stay). T37, harness runs: `run_error;why=<code>`, written by the logger (`bad_version`) or the scenario controller (the other codes), with empty npc_id; codes below the table | npc_id, target_id (fall-back condition), detail |
 | `EVENT_POSTED` | Arbiter `PostEvent` (T18) | event, priority, target_id (source), detail: `id=...;dist=...;<free text>` |
 | `EVENT_ACCEPTED` | Arbiter (T18): the event becomes the active event | event, priority, target_id, detail: `id=...` |
 | `EVENT_QUEUED` | Arbiter (T18): the event loses to the active event and waits. Since T31 also: the NPC is in a commitment window (Attack) and the event may not break it (`rule=commitment`). Since T32 also: the NPC is inside the minimum dwell time of its state (`rule=dwell`) | event, priority, target_id, detail: `id=...;behind=<active event>;rule=...` |
@@ -98,6 +100,32 @@ All enum values are written by their display name, never by number. Rows in `DT_
 | `INVALID_TARGET` | `BPC_TargetWatchdog` (T35), checked every 0.25 s in Chase, WaitCircle and Attack, when the NPC's target is not a valid target (or has been unreachable for `T_unreach`); once per incident | npc_id, role = the NPC, target_id = the old target (its id from the last valid check if the actor is gone), detail: `why=dead\|gone\|not_enemy\|unreachable;state=<state>;inst=<object name>;action=posted\|none`, plus `;for=<s>` with `unreachable`. `posted`: TARGET_INVALID was posted to the NPC's own arbiter at the same time_s (watchdog on); `none`: watchdog off (`tgtwd=off`), nothing else happens |
 | `RETARGET` | `BPC_TargetWatchdog.CloseIncident` (T35), only with the watchdog on, when an incident ends | npc_id, role = the NPC, target_id = the new target (`retarget` only), detail: `action=retarget\|search\|kept\|cleared;from=<old target id>;why=<why>;took=<s>;state=<state after>`. `retarget`: a new target was taken (same time_s as WaitCircle > Chase `retarget` when it came from WaitCircle); `search`: no other valid target, the NPC went to Search (`target_invalid`); `kept`: the target is valid or reachable again, or the NPC's target was changed by another path (for example the T20 sight re-target); `cleared`: the NPC left Chase, WaitCircle and Attack, or died. Written before the `EVENT_CLEARED` of the TARGET_INVALID event |
 | `STUCK_END` | `BPC_StuckWatchdog` (T34), when an open stuck incident closes. Not written if no `STUCK` row opened one | npc_id, role = the NPC, detail: `reason=<r>;stages=<highest stage>;took=<s>;state=<state at the last STUCK>`, plus `;to=<state>` with `state_change`. Reasons: `reached` (the destination was reached), `new_goal` (the destination moved more than 1 m), `alt_reached` (the detour point was reached and taken as the destination), `fallback` (stage 3, same time_s as its `STUCK`), `state_change` (any state change, also death), `dead` (on death, before the state change) |
+| `SCENARIO` | `BP_ScenarioController` (T37), harness runs only. First the setup row (`WriteSetup`), after `RUN_START` and before the first `PARAMS` row; then one mark per harness event (`MarkScenario`) | Setup row: npc_id empty, detail: `setup;map=<level>;seedset=<set>;seedidx=<n>;batch=<batch id>;run=<k>/<total>;timeout=<s>;subjects=<id>\|<id>;n=<zones>`, then `;spawn.<id>=x\|y\|z\|yaw` per NPC and `;t.<kind>=<s>` per scheduled event. Mark: npc_id when the event is about one NPC, detail: `<kind>;planned=<s>[;<extra>]` |
+
+`SCENARIO` keys (T37):
+
+| Key | Meaning |
+|---|---|
+| `seedset`, `seedidx` | `Eval`, `Pilot`, or `Manual` when the command line gives no `SeedSet`; `seedidx` is the seed's index in that set (`DT_Seeds`) |
+| `batch`, `run` | Batch id and place in the batch; `batch` is empty in a run started by hand |
+| `timeout` | `RunTimeout` of the scenario's row in `DT_Scenarios` |
+| `subjects`, `n` | Ids of the NPCs that are scored (zones with `IsSubject`); number of spawn zones |
+| `spawn.<id>` | Drawn spawn place: the point on the floor (NavMesh) in whole cm and the yaw in whole degrees. The NPC stands half its capsule height above it |
+| `t.<kind>` | Drawn time of a scheduled event, 2 decimals, in seconds from `BeginScenario` (the time of the setup row), not from the start of the level |
+| `planned` | On a mark: the event's `t.<kind>`; empty when the kind is not in the schedule |
+
+`run_error` codes (T37). Each is followed by `RUN_END reason=aborted;why=<same text>`, and no setup row is written.
+
+| Code | Meaning |
+|---|---|
+| `bad_version` | `Version` in the run options is not `Baseline`, `Naive` or `Full` |
+| `scenario_mismatch` | `Scenario` in the run options is not the `ScenarioRow` of the map's controller |
+| `seed_zero` | Harness run with seed 0 or without a seed |
+| `no_scenario_row`, `no_timeout` | No row in `DT_Scenarios` for this scenario, or its `RunTimeout` is 0 (not set) |
+| `zone_no_npc;zone=<i>` | Spawn zone number `<i>` (from 0) has no NPC set |
+| `zone_no_nav;zone=<i>` | Spawn zone number `<i>` found no NavMesh point in 5 tries |
+
+Seen in logs so far: `bad_version`, `scenario_mismatch` and `seed_zero`. The other four are built but not tested yet.
 
 The test dummy (`BP_TestDummy`, role `TestDummy`, no AI controller) has a `BPC_Health` and writes `DAMAGE` and `DEATH` rows, but no `PARAMS` or `STATE_INIT` rows, and no state rows.
 
@@ -188,7 +216,7 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `enemy_seen;target=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate or Alert > Chase on ENEMY_SEEN (T20) | yes |
 | `enemy_resighted;target=<id>` | `STATE_CHANGE` | Search > Chase when the enemy is seen again (T20) | yes |
 | `sight_lost;lost_s=<s>` | `STATE_CHANGE` | Chase > Search after `T_lose` without sight (T20). Also used after `attacked;by=` when the NPC never saw the attacker (T27) | yes |
-| `search_timeout` | `STATE_CHANGE` | Search > home state after `T_search` (T20). Since T30 after `T_search` plus a random 0 to 2 s, both after a lost target and after the look-around | yes |
+| `search_timeout` | `STATE_CHANGE` | Search > home state after `T_search` (T20). Since T30 after `T_search` plus a random 0 to 2 s, both after a lost target and after the look-around; since T37 the random part is drawn from the NPC's seeded stream (`PARAMS` `stream`) | yes |
 | `search_done` | `EVENT_CLEARED` | The ENEMY_SEEN of the chase is cleared when Search ends (T20); since T30 also the ALARM or ALLY_DIED of a look-around | yes |
 | `retarget` | `EVENT_POSTED` (free text) | ENEMY_SEEN posted by `CheckTargetSight` for another enemy in sight when the target is lost (T20) | not yet |
 | `enemy_in_melee;target=<id>` | `STATE_CHANGE` | Chase > Attack on ENEMY_IN_MELEE (T27) | yes |
@@ -459,22 +487,50 @@ Only files with an `INVALID_TARGET`, `RETARGET` or `NOTE ignored_invalid` row, o
 | An incident still open at the end of the log | warning |
 | Incidents by `why`, endings by `action`, the longest `took`, ignored sightings by `why`; with `tgtwd=off` `kept_s` | INFO only |
 
+### 3.15 Run-controller checks in `check_ailog.py` (T37, 22 Dec 2026)
+
+Function `harness_checks`, run on every file. A harness run is a file whose scenario is not `DEV`. DEV files without `SCENARIO` rows are judged as before. No evaluation threshold is set here (T40). The rule numbers V1 to V7 and E1 to E6 are those of `scoring_oracle.md`.
+
+| Check | Result |
+| --- | --- |
+| More than one scenario or seed in the file; a scenario other than `SC1` to `SC5`, `STRESS`, `DEV`, `TEST`; a seed that is not a whole number; scenario or seed different from the file name | error |
+| `DEV` with a seed other than 0; a harness run with seed 0 | error |
+| Harness `RUN_END` with a reason other than `complete`, `timeout` or `aborted` | error |
+| `NOTE run_error` in a run that does not end `reason=aborted` | error |
+| A finished harness run with no setup row (unless a `run_error` stopped it); more than one setup row; a mark before the setup row or without one | error |
+| Setup row without one of `map`, `seedset`, `seedidx`, `batch`, `run`, `timeout`, `subjects`, `n`; `timeout`, `n` or a `t.<kind>` that is not a number | error |
+| `seedset` other than `Eval`, `Pilot`, `Manual`, `DEV`; `DEV` in a harness run, or another set in a DEV run | error |
+| `spawn.<id>` that is not four numbers; `n` different from the number of `spawn.` keys; a subject without a `spawn.` key | error |
+| `PARAMS` of a placed NPC before the setup row (the NPC was started too early) | error |
+| Mark of a scheduled kind whose `planned` is missing or differs from `t.<kind>` by more than 0.006 s | error |
+| Mark of a scheduled kind more than 0.05 s before its planned time | warning |
+| Scheduled kind without a mark (V5) | warning; INFO if the run ended before its planned time |
+| `stream` in some `PARAMS` rows but not in all, or not the value of the formula in section 3 | error |
+| No `stream` in any `PARAMS` row of a harness run (a build before T37 sitting 4) | warning |
+| How the run ended (`aborted` with its `why`), `run_error` rows, subjects, `n`, seed set, run and number of planned events | INFO only |
+
+**`check_repeat.py`** (T37) reads several files together and changes none:
+
+- **Manifest against files (V3),** with `--manifest`: for every manifest line there must be exactly one log whose setup row has that `batch` and `run`, with the same scenario, version, seed, seed set, seed index and map. It reports `ok`, `MISSING`, `DUPLICATE`, `MISMATCH` or `EXTRA`. `ok` only means that the file matches the plan: the `RUN_END` reason is printed next to it, and an `aborted` run also shows `ok`.
+- **Same set-up (NF4):** all files with the same scenario and seed must have equal setup rows, ignoring `batch`, `run`, `seedset` and `seedidx`. It reports `MATCH` or `DIFF` with the keys that differ. With `--manifest` only the files of those batches are compared.
+- **Resumed batch:** `StartAtRun` starts a new batch with its own id and a full manifest, so the skipped runs are `MISSING` in the new manifest, and the runs that were never played are `MISSING` in the old one. That is expected.
+
 ## 4. What the scoring needs from the log (T40)
 
 The scoring definitions (oracle) are in `docs/eval/scoring_oracle.md` (T40, 14 Dec 2026). Its section 10 lists every record and key it reads; `tools/scoring/check_oracle_fields.py` checks that list against logs and this file. Its limits are named in `docs/eval/scoring_limits.csv` (values set later, frozen in T76).
 
 Rule for later changes: a condition of the oracle may only read rows that every version (Baseline, Naive, Full) writes (`scoring_oracle.md` 1.1). Rows written only by the arbitration and recovery layer (`EVENT_*`, `RECOVERY_*`, `RETARGET`, `QUEUE_POS`, `ENGAGED`) are used for explanation and metrics only.
 
-Planned fields (not in the logger yet; each gets its row in section 3 when it is built):
+Planned fields (each gets its row in section 3 when it is built; built so far: E2, E6 and the record and setup row of E1, T37):
 
 | # | Field | Needed by | Task |
 |---|---|---|---|
-| E1 | New record `SCENARIO`: a `setup` row right after `RUN_START` (`subjects=`, `n=`, seeded values) and one row per harness action (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) | run validity, all scenarios | T37, T38, T39, T54 to T57 |
-| E2 | `RUN_END reason=complete\|timeout\|aborted` (harness level) | run validity | T37 |
+| E1 | Record `SCENARIO`, its `setup` row and the function that writes marks: **built (T37)**. Still planned: the marks of the scenarios (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) | run validity, all scenarios | T37 (built); marks T38, T39, T54 to T57 |
+| E2 | `RUN_END reason=complete\|timeout\|aborted` (harness level): **built (T37)** | run validity | T37 |
 | E3 | `NOTE lkl_reached;dist=<cm>;after=<s>` once per Search | SC1 | T39 |
 | E4 | `SCENARIO goal_reached` from the destination volume | SC2 | T54 |
 | E5 | New record `TARGET_SET`: npc_id, role, target_id, detail `inst=<object name>;why=<reason>`, whenever the NPC's target changes, in every version | SC4 | T56 |
-| E6 | Seeded randomness (Search jitter of T30 and any other random choice) | SC1, NF4 | T37 |
+| E6 | Seeded randomness (Search time, search points, spawn places, schedule): **built (T37)** | SC1, NF4 | T37 |
 | E7 | Baseline writes the same rows (`scoring_oracle.md` section 7) | all | T53 |
 | E8 | `check_ailog.py` labels each error `format` or `behaviour` | run validity | T41 |
 
