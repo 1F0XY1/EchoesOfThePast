@@ -5,6 +5,7 @@
 **See also:** `docs/eval/ai_log_format.md` (log rows, checks 3.15 and 3.16), `docs/eval/scoring_oracle.md` (validity rules V1 to V7), `docs/design/ai_spec.md` section 3 "Harness (T37)".
 
 Change log (newest first):
+- 2026-12-23: design rule for the hide point changed after the sight fix (9).
 - 2026-12-23: player stand-in (T38): route stream built (2.1), `TEST2` (7.1), `check_standin.py` (8), how to use the stand-in on a map (9).
 - 2026-12-22: first version (T37).
 
@@ -155,6 +156,6 @@ The stand-in plays the player's part in a run, from the seed. `L_StandInTest` is
 
 Design rules found in the tests of 23 Dec 2026:
 
-- Put the hide point more than `EngageRadius` (1000 cm in the logs of that day) from every place a chasing defender reaches before its `T_lose` has passed. Chase asks for a token by distance only, without sight (`ai_spec.md` section 6, "Token request without sight").
+- Put the hide point where a defender cannot see it from its way to the place where it last saw the stand-in, nor from that place. It may be closer than `EngageRadius`: since the fix of 23 Dec 2026 a defender does not attack a target it does not see (`ai_spec.md` section 3, "Sight before attack"). Builds before that (no `sight_rule=1` in `PARAMS`) need more than `EngageRadius` (1000 cm).
 - Leave enough time between `show` and `hide`. If `hide` starts before the show move has ended, that move ends `interrupted`.
 - Use as few points per leg as possible: the stand-in brakes at each one, and pathfinding goes round walls by itself.

@@ -5,6 +5,7 @@
 **Used by:** the logger (T21), the arbiter (T18), the states (T19, T20), the run controller (T37), the scoring definitions (T40) and the scoring scripts (T41, T59).
 
 Change log (newest first):
+- 2026-12-23 (sight before attack): new `STATE_CHANGE` reason `sight_blocked` (3.2); new last `PARAMS` key `sight_rule=1` (section 3); sight checks (3.17). Logs without the key do not change.
 - 2026-12-23 (T38): player stand-in. New record `PLAYER_ACTION` (section 3); setup-row keys `standin`, `route`, `p.start`, `p.show`, `p.hide`, `invuln`; `run_error` codes `bad_schedule`, `standin_no_route`, `standin_no_nav`, `standin_spawn_failed`, `standin_no_controller`; a scheduled event can be timed after an earlier one (`After`); scenario `TEST2` (section 2); `ENGAGED` also for a hit by the stand-in; stand-in checks and `check_standin.py` (3.16); the marks `show` and `hide` of E1 are built (section 4). Logs without a stand-in do not change.
 - 2026-12-22 (T37): run controller. New record `SCENARIO` (setup row and event marks, section 3); harness `RUN_END reason=complete|timeout|aborted` with `why=`; `NOTE run_error` (section 3); scenario `TEST` (section 2); `PARAMS` key `stream`; batch manifest `BATCH_<batch id>.txt` (section 1); run-controller checks and `check_repeat.py` (3.15); the random part of the Search time is drawn from the NPC's seeded stream (3.2); E1 (record and setup row), E2 and E6 are built (section 4). DEV files change only by the `stream` key.
 - 2026-12-14 (T36): with `leases=off`, `TOKEN_RELEASED` `target_gone` or `target_dead` for a dead holder is no longer an error (3.5): the token it kept is released when the target goes, for example when key P reloads the level. No new record, key or code.
@@ -71,7 +72,7 @@ All enum values are written by their display name, never by number. Rows in `DT_
 |---|---|---|
 | `RUN_START` | Logger, first row of every file | detail: `map=...;schema=1`; since T36 followed by the version flags `arb=on\|off;commit=..;dwell=..;recov=..;stuck=..;leases=..;engprio=..;tgtwd=..;scripted=..` from the `DT_AIVersions` row (3.13) |
 | `RUN_END` | Logger, last row | detail: `reason=...`. DEV: `End Play in Editor` when PIE stops (`LEVEL_END` not seen yet). Harness runs (T37, `FinishRun`): `reason=complete\|timeout\|aborted`, with `;why=<text>` after `aborted`. `complete`: the scenario called `CompleteRun`; `timeout`: `RunTimeout` was reached; `aborted`: a run error (see `NOTE`), or the game was closed during the run (`why=Quit`). These are harness results: only the oracle says whether the AI behaved correctly |
-| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...`; since T36 followed by `version=<name>` and the same flags as `RUN_START`; since T37 the last key is `stream=<n>`, the seed of the NPC's own random stream: run seed x 1000 + role number (id starting with D 100, A 200, C 300, other 900) + the digits of the id, for example 101101 for D01 with seed 101 |
+| `PARAMS` | Controller on possess (T21) | npc_id, role, detail: the parameter values in use, as `key=value;...`; since T36 followed by `version=<name>` and the same flags as `RUN_START`; since T37 followed by `stream=<n>`, the seed of the NPC's own random stream: run seed x 1000 + role number (id starting with D 100, A 200, C 300, other 900) + the digits of the id, for example 101101 for D01 with seed 101; since 23 Dec 2026 the last key is `sight_rule=1`: the build has the rule "sight before attack" (`ai_spec.md` section 3) |
 | `PERCEPTION` | Perception handler (T16, wired in T21) | npc_id, role, target_id, detail: `SIGHT_GAINED`, `SIGHT_LOST` or `HEARD;tag=...` |
 | `NOTE` | Test keys, `BPC_AttackTokens` Begin Play (T28) and `CheckFallBackCondition` (T29: `fallback_due;...`, at most once per WaitCircle stay). T37, harness runs: `run_error;why=<code>`, written by the logger (`bad_version`) or the scenario controller (the other codes), with empty npc_id; codes below the table | npc_id, target_id (fall-back condition), detail |
 | `EVENT_POSTED` | Arbiter `PostEvent` (T18) | event, priority, target_id (source), detail: `id=...;dist=...;<free text>` |
@@ -272,6 +273,7 @@ The `reason=` value on `STATE_INIT`, `STATE_CHANGE`, `ILLEGAL_TRANSITION` and on
 | `version_error;version=<name>` | `NOTE` | T36, `StartRun`: no `DT_AIVersions` row for the chosen version; the run uses every layer on | not yet |
 | `test_Z;leases=on\|off` | `NOTE` | Test key Z in `Lvl_Core_Test`: toggles `UseLeases` on the player's component (T28) | not yet |
 | `target_left_range` | `STATE_CHANGE` | WaitCircle > Chase when the target is out of `AttackRange` (T27). Since T29 the limit is `EngageRadius` and the code is `target_left_range;dist=<cm>;moves=n`; the NPC keeps its place in the token queue. Also logged after the target died (with a small `dist`) in logs before T35; since T35 the target watchdog handles a dead target (`retarget` or `target_invalid`); since the T35 fix, with the watchdog on, never for a dead or gone target | yes |
+| `sight_blocked;target=<id>;dist=<cm>` | `STATE_CHANGE` | WaitCircle > Chase when the NPC has not seen its target for `T_dwell` (23 Dec 2026), followed by the same movement keys as `target_left_range` (`moves=` and the rest); the NPC keeps its place in the token queue. `T_lose` counts from the loss of sight | yes |
 | `attacked;by=<id>` | `STATE_CHANGE` | Patrol, Hold post, Investigate, Alert or Search > Chase on ATTACKED (T27) | yes |
 | `attack_started` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared after Chase > Attack (T27) | yes |
 | `no_attack` | `EVENT_CLEARED` | ENEMY_IN_MELEE cleared without an attack (`CanAttack` false) (T27) | yes |
@@ -552,6 +554,18 @@ Function `standin_checks`, only for files with at least one `PLAYER_ACTION` row,
 | Route, `invuln`, and the actions with their results | INFO only |
 
 **`check_standin.py`** (T38) reads several files together and changes none. It groups logs by scenario and seed and compares the `PLAYER_ACTION` rows across versions up to the start of the first `Attack`: the same actions, kinds and results in the same order, and the largest difference in start time and end position. It reports `MATCH`, `DIFF` or `SINGLE`. `--tol-time` (default 0.25 s) and `--tol-pos` (default 20 cm) are test tolerances, not evaluation limits. `--batch <id>` keeps only one batch, for a folder with runs from before and after a map change.
+
+### 3.17 Sight checks in `check_ailog.py` (23 Dec 2026)
+
+Function `sight_checks`, only for NPCs whose `PARAMS` row has `sight_rule=1`, so older logs give the same result as before. An NPC sees a target if its last `PERCEPTION` row for that target, in file order, is `SIGHT_GAINED`. After a `NOTE` `ignored_invalid` for the target this is unknown, and nothing is reported. No evaluation threshold is set here.
+
+| Check | Result |
+| --- | --- |
+| `TOKEN_GRANTED` or `TOKEN_DENIED` for a target that the NPC does not see | error |
+| Chase > Attack, Chase > WaitCircle or WaitCircle > Attack without sight of the target | error |
+| `sight_blocked` on another transition than WaitCircle > Chase, or while the NPC sees the target | error |
+| `sight_blocked` earlier than `T_dwell` after the loss of sight or after entering WaitCircle (tolerance 0.1 s, the step of `MeleeCheck`) | error |
+| Number of `sight_blocked`, returns to WaitCircle or Attack within 1.5 s after one, longest time in Chase without sight | INFO only |
 
 ## 4. What the scoring needs from the log (T40)
 

@@ -276,6 +276,20 @@ least one PLAYER_ACTION row are checked:
 - an end with result=failed, interrupted or dead on kind show or hide is a WARNING
   that names V6 (the stand-in did not do what the seed asked; the run is judged
   in the validity check, not here).
+
+Sight checks (sight before attack, 23 Dec 2026, ai_log_format.md 3.17). Only NPCs
+whose PARAMS row has sight_rule=1 (the last key; builds before that have none):
+- an NPC that does not see its target (its last PERCEPTION for that target is
+  SIGHT_LOST, or it has none) gets no token (TOKEN_GRANTED), is not refused one
+  (TOKEN_DENIED: it may not even ask) and does not go Chase > Attack, Chase >
+  WaitCircle or WaitCircle > Attack. Rows count in file order, so a sighting and
+  a grant at the same time_s are judged correctly. After NOTE ignored_invalid for
+  the target the sight is unknown and nothing is reported;
+- WaitCircle > Chase reason=sight_blocked: the NPC does not see its target, and it
+  is at least T_dwell in WaitCircle and T_dwell since SIGHT_LOST (0.1 s tolerance:
+  the NPC looks every 0.1 s).
+INFO: the number of sight_blocked rows, the returns to the fight within 1.5 s after
+one, and the longest time in Chase without sight of the target.
 """
 import argparse
 import csv
@@ -1003,6 +1017,7 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtabl
     recovery_checks(rows, params, sink("recov", errors), counts, tol)
     stuck_checks(rows, params, errors, warnings, counts, tol)
     target_checks(rows, flags, version, errors, warnings, counts, tol)
+    sight_checks(rows, params, errors, counts, tol)
     for npc, line in dead_state.items():
         if line is None:
             errors.append(f"end of file: {npc} died at line {died[npc][1]} but never got "
@@ -2038,6 +2053,92 @@ TGT_WHY = {"dead", "gone", "not_enemy", "unreachable"}
 TGT_OPEN_ACTIONS = {"posted", "none"}
 TGT_END_ACTIONS = {"retarget", "search", "kept", "cleared"}
 TGT_DETECT = 0.25 + 0.3  # T35: the watchdog ticks every 0.25 s, plus a margin for slow frames
+SIGHT_TICK = 0.1  # MeleeCheck runs every 0.1 s
+SIGHT_RETURN = 1.5  # report only: back in the fight this soon after sight_blocked
+
+
+def sight_checks(rows, params, errors, counts, tol):
+    """Sight before attack (23 Dec 2026), on the rows in file order (line = index + 2).
+    Only NPCs with sight_rule=1 in PARAMS are checked, so older logs do not change."""
+    ruled = {n for n, d in params.items() if d.get("sight_rule") == "1"}
+    if not ruled:
+        return
+    sees = {}  # (npc, target) -> True, False, or None (unknown after ignored_invalid)
+    lost_at = {}  # (npc, target) -> time_s of its last SIGHT_LOST
+    state, target = {}, {}  # npc -> state / target= of its last state row or RETARGET
+    wc_since, blocked_at, blind_since = {}, {}, {}
+    blocked, returns, longest = 0, 0, None
+
+    def end_blind(npc, t, line):
+        nonlocal longest
+        start = blind_since.pop(npc, None)
+        if start is not None and (longest is None or t - start > longest[0]):
+            longest = (t - start, npc, line)
+
+    for i, r in enumerate(rows, start=2):
+        npc, rec, tgt = r["npc_id"], r["record"], r["target_id"]
+        if npc not in ruled:
+            continue
+        try:
+            t = float(r["time_s"])
+        except (TypeError, ValueError):
+            continue
+        where, detail = f"line {i}", parse_detail(r["detail"] or "")
+        if rec == "PERCEPTION" and "SIGHT_GAINED" in detail:
+            sees[npc, tgt] = True
+        elif rec == "PERCEPTION" and "SIGHT_LOST" in detail:
+            sees[npc, tgt] = False
+            lost_at[npc, tgt] = t
+        elif rec == "NOTE" and "ignored_invalid" in detail:
+            sees[npc, tgt] = None
+        elif rec == "RETARGET" and detail.get("action") == "retarget":
+            target[npc] = tgt
+        elif rec == "EVENT_ACCEPTED" and r["event"] == "ENEMY_SEEN" and tgt:
+            target[npc] = tgt  # a new target during a chase has no state row
+        elif rec in ("TOKEN_GRANTED", "TOKEN_DENIED") and sees.get((npc, tgt), False) is False:
+            errors.append(f"{where}: {rec} for {npc}, which does not see {tgt}")
+        elif rec in ("STATE_INIT", "STATE_CHANGE"):
+            frm, to, reason = r["from_state"], r["to_state"], detail.get("reason", "")
+            if "target" in detail:
+                target[npc] = detail["target"]
+            elif reason.startswith("attacked") and "by" in detail:
+                target[npc] = detail["by"]
+            who = target.get(npc)
+            blind = sees.get((npc, who), False) is False
+            if (frm, to) in (("Chase", "Attack"), ("Chase", "WaitCircle"), ("WaitCircle", "Attack")) and blind:
+                errors.append(f"{where}: {npc} {frm} > {to}, but it does not see its target {who}")
+            if reason == "sight_blocked":
+                blocked += 1
+                blocked_at[npc] = t
+                dwell, lost = param(params, npc, "T_dwell"), lost_at.get((npc, who))
+                since = max(wc_since.get(npc, 0.0), lost if lost is not None else 0.0)
+                if (frm, to) != ("WaitCircle", "Chase"):
+                    errors.append(f"{where}: {npc} {frm} > {to} with reason sight_blocked")
+                elif sees.get((npc, who), False):
+                    errors.append(f"{where}: {npc} WaitCircle > Chase sight_blocked, but it sees {who}")
+                elif dwell is None:
+                    errors.append(f"{where}: {npc} sight_blocked, but no T_dwell in its PARAMS row")
+                elif t - since < dwell - SIGHT_TICK - tol:
+                    errors.append(f"{where}: {npc} sight_blocked {t - since:.3f} s after it lost sight or "
+                                  f"entered WaitCircle, less than T_dwell {dwell}")
+            elif to in ("WaitCircle", "Attack") and npc in blocked_at:
+                returns += t - blocked_at.pop(npc) < SIGHT_RETURN
+            if to == "WaitCircle":
+                wc_since[npc] = t
+            state[npc] = to
+        blind = state.get(npc) == "Chase" and sees.get((npc, target.get(npc)), False) is False
+        if not blind:
+            end_blind(npc, t, i)
+        elif npc not in blind_since:
+            blind_since[npc] = t
+    for npc in list(blind_since):
+        end_blind(npc, float(rows[-1]["time_s"]), len(rows) + 1)
+    counts["notes"].append(f"sight: {blocked} WaitCircle > Chase sight_blocked, {returns} back in the fight "
+                           f"within {SIGHT_RETURN:g} s"
+                           + (f"; longest Chase without sight {longest[0]:.3f} s ({longest[1]}, until line "
+                              f"{longest[2]})" if longest else ""))
+
+
 TGT_TOOK_TOL = 0.05  # took= is written from the game clock, time_s from the log clock
 
 
