@@ -6,6 +6,7 @@
 **Limits:** `docs/eval/scoring_limits.csv`. Every limit is named there. Values are empty until Bekhan sets them.
 
 Change log (newest first):
+- 2026-12-23 (T38): the marks `show` and `hide` of E1 are built and written when the stand-in starts the move (4.1, sections 10 and 11); evidence for V6 named (2.1). No condition, target or limit value changed.
 - 2026-12-22 (T37): conflict C3 decided (the Search jitter stays and is drawn from the run seed; pick of 14 Dec 2026, as given in the T37 brief); E2, E6 and the record and setup row of E1 are built (sections 10 and 11); field `PARAMS stream` added (section 10). No condition, target or limit value changed.
 - 2026-12-14: first version (T40). Picks of 14 Dec: Bekhan's go-ahead "Do the task following the requirements step by step", given with the recommended answers to the nine questions of the T40 plan. Questions 1 to 3 are conflicts between documents. They are written below as the **recommended reading, provisional, waiting for Bekhan's confirmation** (section 8; C3 decided on 22 Dec, see above).
 
@@ -58,7 +59,7 @@ Every run file gets exactly one status.
 | V3 | `scenario`, `version` and `seed` are the same on every row, match the file name and the run plan of T37, and the flags of `RUN_START` match the version's row of `DT_AIVersions.csv` |
 | V4 | No `NOTE baseline_stub` (Baseline runs count only after T53), no `NOTE version_error`, no test-key `NOTE` (`test_*`) |
 | V5 | Every harness action that the `SCENARIO setup` row plans has its `SCENARIO` mark in the log (E1) |
-| V6 | The scripted player stand-in did what the seed asked (for example it reached its hide point and was not seen again during the hide phase in SC1). A stand-in fault is a harness fault |
+| V6 | The scripted player stand-in did what the seed asked (for example it reached its hide point and was not seen again during the hide phase in SC1). A stand-in fault is a harness fault. Evidence (T38): the `PLAYER_ACTION` rows. A `show` or `hide` that did not end `result=reached` is a `WARNING V6` of `check_ailog.py`. The checker does not judge "not seen again": that is read from `PERCEPTION SIGHT_GAINED` with target `Player` |
 | V7 | `RUN_END reason=complete` or `reason=timeout` (Q9). `aborted`, a crash or a manual stop is excluded |
 
 A **timeout is not automatically invalid.** When the harness worked (V5, V6 hold) and the AI never finished its part, the run is valid and incorrect.
@@ -102,6 +103,8 @@ Text in quotes is the proposal's (p. 18). Targets are the proposal's **provision
 "Patrol to Chase within the reaction limit after first sight; Search at the last known location after T_lose; Patrol after T_search; no oscillation."
 
 **Harness (E1):** `SCENARIO show` (the stand-in steps into the subject's view), `SCENARIO hide` (the stand-in breaks line of sight and stays hidden until `RUN_END`).
+
+Built in T38: both marks are written when the stand-in **starts** the move, not when it arrives. Reason: 1.1 reads the first `SIGHT_GAINED` after `show` and 1.2 the last `SIGHT_LOST` after `hide`, and both can come while the stand-in is still moving. For a short time after `hide` the stand-in can still be in view. When it arrived is in `PLAYER_ACTION phase=end`.
 
 | ID | Condition, per subject | Rows |
 |---|---|---|
@@ -301,8 +304,8 @@ STUCK_END | reason | 2.1, G2 |
 INVALID_TARGET | action | metric |
 SCENARIO | setup | V5 |
 SCENARIO | subjects | who is scored (2.2) |
-SCENARIO | show | 1.1 | E1 (T38)
-SCENARIO | hide | 1.2, V6 | E1 (T38)
+SCENARIO | show | 1.1 |
+SCENARIO | hide | 1.2, V6 |
 SCENARIO | block | 2.1 | E1 (T54)
 SCENARIO | goal_reached | 2.1 | E4 (T54)
 SCENARIO | stim | 3.1 to 3.3 | E1 (T55)
@@ -318,11 +321,11 @@ TARGET_SET | inst | 4.4 | E5 (T56)
 
 ## 11. Planned log fields
 
-Built so far (T37, 22 Dec 2026): E2, E6, and the record and setup row of E1. As built they are described in `ai_log_format.md` section 3.
+Built so far (T37, 22 Dec 2026): E2, E6, and the record and setup row of E1. T38, 23 Dec 2026: the marks `show` and `hide` of E1. As built they are described in `ai_log_format.md` section 3.
 
 | # | Field | Needed by | Task | Kind of work |
 |---|---|---|---|---|
-| E1 | **Record and `setup` row built (T37); scenario marks planned.** New record `SCENARIO` (added at the end of `E_LogRecord`): one `setup` row after `RUN_START` (`subjects=`, `n=`, and the seeded values: spawn places and event times; obstacle id and interrupt kind come with their maps), and one row per harness action (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) at the moment it happens | V5, all scenarios | T37 (record and `setup`), T38 (stand-in marks), T39, T54 to T57 (map marks) | editor; doc; `RECORDS` in the checker |
+| E1 | **Record and `setup` row built (T37); marks `show` and `hide` built (T38); the other scenario marks planned.** New record `SCENARIO` (added at the end of `E_LogRecord`): one `setup` row after `RUN_START` (`subjects=`, `n=`, and the seeded values: spawn places and event times; obstacle id and interrupt kind come with their maps), and one row per harness action (`show`, `hide`, `block`, `stim`, `window_end`, `interrupt`, `kill`, `replace`, `goal_reached`) at the moment it happens | V5, all scenarios | T37 (record and `setup`), T38 (stand-in marks), T39, T54 to T57 (map marks) | editor; doc; `RECORDS` in the checker |
 | E2 | **Built (T37).** `RUN_END reason=complete\|timeout\|aborted` (harness level; only the oracle says "correct") (Q9) | V7 | T37 | editor |
 | E3 | `NOTE lkl_reached;dist=<cm>;after=<s>`, once per Search, when the NPC first comes within `LKLRadius` of the last known location | 1.3 | T39 | editor |
 | E4 | `SCENARIO goal_reached` from the destination volume. Optional: a row for a successful NavMesh replan, only if replan latency is wanted as a number | 2.1 | T54 | editor |

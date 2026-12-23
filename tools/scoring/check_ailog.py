@@ -247,7 +247,7 @@ target_invalid, NOTE ignored_invalid, TOKEN_RELEASED reason=target_invalid and
 target_gone, burst end=target_gone.
 
 Run-controller checks (T37, ai_log_format.md 3.15; oracle V1, V3, V5, V7), every file:
-- one scenario (SC1 to SC5, STRESS, DEV, TEST) and one seed per file, matching the
+- one scenario (SC1 to SC5, STRESS, DEV, TEST, TEST2) and one seed per file, matching the
   file name; DEV runs have seed 0, harness runs (scenario not DEV) do not;
 - harness RUN_END reason is complete, timeout or aborted (aborted: INFO, excluded
   by V7); a NOTE run_error is followed by RUN_END reason=aborted;
@@ -261,6 +261,21 @@ Run-controller checks (T37, ai_log_format.md 3.15; oracle V1, V3, V5, V7), every
   WARNING (V5) unless the run ended before its planned time (INFO);
 - PARAMS stream= (T37 sitting 4): all PARAMS rows or none have it; it equals
   seed x 1000 + 100/200/300 (D/A/C) + the id digits. None in a harness run: WARNING.
+
+Player stand-in checks (T38, ai_log_format.md 3.16; oracle V6). Only files with at
+least one PLAYER_ACTION row are checked:
+- npc_id is Player; detail has act (Move, Stop, Attack, Die), kind, phase (start,
+  swing, end) and numeric x and y; an end has a valid result and a numeric took=;
+  result= appears only on an end;
+- swing only inside an open Attack, with target_id and n counting up from 1;
+- every start has exactly one end with the same act and kind; actions never
+  overlap. A start still open at RUN_END is INFO; one open in a log without
+  RUN_END is INFO too (the run crashed, V1);
+- the SCENARIO setup row has standin=yes with route, p.start, p.show, p.hide
+  (x|y) and invuln (yes or no);
+- an end with result=failed, interrupted or dead on kind show or hide is a WARNING
+  that names V6 (the stand-in did not do what the seed asked; the run is judged
+  in the validity check, not here).
 """
 import argparse
 import csv
@@ -279,7 +294,8 @@ RECORDS = {"RUN_START", "RUN_END", "PARAMS", "PERCEPTION", "NOTE",
            "TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
            "TOKEN_RENEWED", "ENGAGED", "ENGAGE_END", "QUEUE_POS",
            "ALARM_RAISED", "SHOUT", "RECOVERY_START", "RECOVERY_END",
-           "STUCK", "STUCK_END", "INVALID_TARGET", "RETARGET", "SCENARIO"}
+           "STUCK", "STUCK_END", "INVALID_TARGET", "RETARGET", "SCENARIO",
+           "PLAYER_ACTION"}
 TOKEN_RECORDS = {"TOKEN_GRANTED", "TOKEN_DENIED", "TOKEN_RELEASED", "TOKEN_EXPIRED",
                  "TOKEN_RENEWED"}
 ROLES = {"Defender", "Ally", "Commander", "TestDummy"}
@@ -294,9 +310,10 @@ FLAG_KEYS = {"arb": "UseArbiter", "commit": "UseCommitment", "dwell": "UseDwell"
 # off), NOTE baseline_stub (scripted tree not built yet), NOTE version_error (no
 # DT_AIVersions row for the chosen version).
 T36_NOTES = ("recovery_off", "baseline_stub", "version_error")
-# T37: scenario names (T21 plus TEST, the harness test map), harness RUN_END reasons
+# T37: scenario names (T21 plus TEST, the harness test map, and TEST2, the T38
+# stand-in test map), harness RUN_END reasons
 # (oracle E2, V7), seed sets, and the keys every SCENARIO setup row has.
-SCENARIOS = {"SC1", "SC2", "SC3", "SC4", "SC5", "STRESS", "DEV", "TEST"}
+SCENARIOS = {"SC1", "SC2", "SC3", "SC4", "SC5", "STRESS", "DEV", "TEST", "TEST2"}
 RUN_END_REASONS = ("complete", "timeout", "aborted")
 SEED_SETS = ("Eval", "Pilot", "Manual", "DEV")
 SETUP_KEYS = ("map", "seedset", "seedidx", "batch", "run", "timeout", "subjects", "n")
@@ -581,6 +598,95 @@ def harness_checks(path, rows, errors, warnings, counts):
             elif want is not None and v != str(want):
                 errors.append(f"line {i}: PARAMS for {r['npc_id']} stream={v}, expected {want} "
                               f"(seed x 1000 + role number + id digits)")
+
+
+# T38: values of PLAYER_ACTION detail (E_StandInAction names, phases, results).
+ACTS = ("Move", "Stop", "Attack", "Die")
+ACT_PHASES = ("start", "swing", "end")
+ACT_RESULTS = {"Move": ("reached", "failed", "interrupted", "dead"),
+               "Stop": ("done", "interrupted", "dead"),
+               "Attack": ("done", "target_dead", "no_target", "failed", "interrupted", "dead"),
+               "Die": ("done", "dead")}
+STANDIN_KEYS = ("route", "p.start", "p.show", "p.hide", "invuln")
+V6_RESULTS = ("failed", "interrupted", "dead")
+
+
+def standin_checks(rows, errors, warnings, counts):
+    """T38 player stand-in checks (ai_log_format.md 3.16; oracle V6). Only files with
+    PLAYER_ACTION rows are checked."""
+    acts = [(i, r) for i, r in enumerate(rows, start=2) if r["record"] == "PLAYER_ACTION"]
+    if not acts:
+        return
+    setup = next((parse_detail(r["detail"] or "") for r in rows if r["record"] == "SCENARIO"
+                  and (r["detail"] or "").split(";")[0] == "setup"), None)
+    if setup is None or setup.get("standin") != "yes":
+        errors.append("PLAYER_ACTION rows but no SCENARIO setup row with standin=yes")
+    else:
+        missing = [k for k in STANDIN_KEYS if k not in setup]
+        if missing:
+            errors.append(f"SCENARIO setup has standin=yes but is missing keys {missing}")
+        for k in ("p.start", "p.show", "p.hide"):
+            if k in setup:
+                try:
+                    if len([float(x) for x in setup[k].split("|")]) != 2:
+                        raise ValueError
+                except ValueError:
+                    errors.append(f"SCENARIO setup {k}={setup[k]!r}, expected x|y numbers")
+        if "route" in setup and not (setup["route"].isdigit() and int(setup["route"]) >= 1):
+            errors.append(f"SCENARIO setup route={setup['route']!r}, expected a number from 1")
+        if setup.get("invuln") not in (None, "yes", "no"):
+            errors.append(f"SCENARIO setup invuln={setup['invuln']!r}, expected yes or no")
+    cur, swings, done = None, 0, []  # cur: (line, act, kind) of the open action
+    for i, r in acts:
+        d = parse_detail(r["detail"] or "")
+        act, kind, phase, result = d.get("act"), d.get("kind"), d.get("phase"), d.get("result")
+        where = f"line {i}: PLAYER_ACTION"
+        if r["npc_id"] != "Player":
+            errors.append(f"{where} npc_id {r['npc_id']!r}, expected Player")
+        if act not in ACTS:
+            errors.append(f"{where} act={act!r}, expected one of {', '.join(ACTS)}")
+        if not kind:
+            errors.append(f"{where} has no kind=")
+        if num(d, "x") is None or num(d, "y") is None:
+            errors.append(f"{where} has no numeric x= and y=")
+        if phase not in ACT_PHASES:
+            errors.append(f"{where} phase={phase!r}, expected one of {', '.join(ACT_PHASES)}")
+            continue
+        if phase != "end" and result is not None:
+            errors.append(f"{where} phase={phase} has result={result!r} (only an end has one)")
+        if phase == "start":
+            if cur is not None:
+                errors.append(f"{where} start of {act} {kind} while {cur[1]} {cur[2]} (line "
+                              f"{cur[0]}) is still open")
+            cur, swings = (i, act, kind), 0
+            continue
+        if cur is None or (act, kind) != cur[1:]:
+            errors.append(f"{where} {phase} of {act} {kind} without its open start")
+            continue
+        if phase == "swing":
+            swings += 1
+            if act != "Attack":
+                errors.append(f"{where} swing in a {act} action")
+            if d.get("n") != str(swings):
+                errors.append(f"{where} swing n={d.get('n')!r}, expected {swings}")
+            if not r["target_id"]:
+                errors.append(f"{where} swing without target_id")
+            continue
+        if act in ACT_RESULTS and result not in ACT_RESULTS[act]:
+            errors.append(f"{where} {act} result={result!r}, expected one of "
+                          f"{', '.join(ACT_RESULTS[act])}")
+        if num(d, "took") is None:
+            errors.append(f"{where} end has no numeric took=")
+        if kind in ("show", "hide") and result in V6_RESULTS:
+            warnings.append(f"V6: line {i}: the stand-in's {kind} ended result={result}")
+        done.append(f"{kind} {act} {result}" + (f" ({swings} swings)" if act == "Attack" else ""))
+        cur = None
+    if cur is not None:
+        counts["notes"].append(f"stand-in: {cur[1]} {cur[2]} (line {cur[0]}) still open at the "
+                               f"end of the log")
+    if setup:
+        counts["notes"].append(f"stand-in: route={setup.get('route')}, invuln={setup.get('invuln')}; "
+                               + ", ".join(done))
 
 
 def parse_detail(detail):
@@ -878,6 +984,7 @@ def check(path, events, states, allowed, breaking, tol=0.001, dwell=False, vtabl
                 errors.append(f"{where}: {npc} ILLEGAL_TRANSITION {frm} > {to} is an allowed row")
     version, flags = version_checks(path, rows, vtable, errors, warnings, counts)
     harness_checks(path, rows, errors, warnings, counts)
+    standin_checks(rows, errors, warnings, counts)
     # T36 layer gating: a rule of a layer whose flag is off in RUN_START is not an
     # error; it is reported as an INFO line "<version>: ..." instead. Logs from
     # before T36 (flags None) are judged with every layer on.
